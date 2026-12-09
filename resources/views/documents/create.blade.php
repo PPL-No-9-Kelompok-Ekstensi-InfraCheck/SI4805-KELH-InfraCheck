@@ -143,7 +143,12 @@
                             Foto selama perbaikan <span class="text-slate-400 font-normal">(opsional)</span>
                         </label>
                         <input type="file" name="foto_selama[]" multiple accept="image/png,image/jpeg,image/jpg"
+                               onchange="previewFiles(this, 'preview-selama')"
                                class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 border border-slate-200 rounded-lg p-1.5 bg-slate-50/30">
+                        <div id="preview-selama" class="flex flex-wrap gap-2 pt-1"></div>
+                        @error('foto_selama')
+                            <p class="text-xs text-red-600">{{ $message }}</p>
+                        @enderror
                         @error('foto_selama.*')
                             <p class="text-xs text-red-600">{{ $message }}</p>
                         @enderror
@@ -279,7 +284,7 @@
                             <div class="grid grid-cols-2 gap-3">
                                 @foreach ($docs as $doc)
                                     <div class="group relative rounded-lg border border-slate-200 overflow-hidden bg-slate-50">
-                                        <a href="{{ $doc->url }}" target="_blank" class="block aspect-video bg-slate-200 overflow-hidden">
+                                        <a href="{{ $doc->url }}" target="_blank" rel="noopener noreferrer" class="block aspect-video bg-slate-200 overflow-hidden">
                                             <img src="{{ $doc->url }}" alt="Dokumentasi {{ $jenis }}"
                                                  class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200">
                                         </a>
@@ -335,11 +340,13 @@
 </div>
 
 <!-- Modal Ganti Berkas -->
-<div id="modal-ganti-berkas" class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+<div id="modal-ganti-berkas"
+     onclick="if (event.target === this) tutupModalGanti()"
+     class="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
     <div class="bg-white rounded-xl shadow-xl max-w-sm w-full p-6 space-y-4">
         <div class="flex items-center justify-between border-b border-slate-100 pb-3">
             <h4 class="text-sm font-bold text-slate-900">Ganti Foto Dokumentasi</h4>
-            <button type="button" onclick="tutupModalGanti()" class="text-slate-400 hover:text-slate-600">&times;</button>
+            <button type="button" onclick="tutupModalGanti()" aria-label="Tutup modal" class="text-slate-400 hover:text-slate-600">&times;</button>
         </div>
 
         <form id="form-ganti-berkas" action="" method="POST" enctype="multipart/form-data" class="space-y-4">
@@ -350,8 +357,11 @@
                 Pilih foto baru pengganti untuk dokumentasi perbaikan ini (JPG/PNG maks. 2 MB).
             </p>
 
-            <input type="file" name="berkas" required accept="image/png,image/jpeg,image/jpg"
+            <input type="file" id="input-ganti-berkas" name="berkas" required accept="image/png,image/jpeg,image/jpg"
+                   onchange="previewFiles(this, 'preview-ganti-berkas')"
                    class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 border border-slate-200 rounded-lg p-1.5">
+
+            <div id="preview-ganti-berkas" class="flex flex-wrap gap-2"></div>
 
             <div class="flex items-center justify-end gap-2 pt-2">
                 <button type="button" onclick="tutupModalGanti()"
@@ -371,13 +381,16 @@
 <script>
     function previewFiles(input, containerId) {
         const container = document.getElementById(containerId);
+        if (!container) return;
         container.innerHTML = '';
         if (input.files) {
             Array.from(input.files).forEach(file => {
+                if (!file.type.startsWith('image/')) return;
                 const reader = new FileReader();
                 reader.onload = function(e) {
                     const img = document.createElement('img');
                     img.src = e.target.result;
+                    img.alt = file.name;
                     img.className = 'w-12 h-12 rounded object-cover border border-slate-200 shadow-xs';
                     container.appendChild(img);
                 };
@@ -389,14 +402,32 @@
     function bukaModalGanti(actionUrl, jenis) {
         const modal = document.getElementById('modal-ganti-berkas');
         const form = document.getElementById('form-ganti-berkas');
+        const input = document.getElementById('input-ganti-berkas');
+        const preview = document.getElementById('preview-ganti-berkas');
         form.action = actionUrl;
+        if (input) input.value = '';
+        if (preview) preview.innerHTML = '';
         document.getElementById('modal-jenis-info').textContent = 'Pilih foto baru pengganti untuk dokumentasi ' + jenis + ' (JPG/PNG maks. 2 MB).';
         modal.classList.remove('hidden');
     }
 
     function tutupModalGanti() {
-        document.getElementById('modal-ganti-berkas').classList.add('hidden');
+        const modal = document.getElementById('modal-ganti-berkas');
+        const input = document.getElementById('input-ganti-berkas');
+        const preview = document.getElementById('preview-ganti-berkas');
+        if (input) input.value = '';
+        if (preview) preview.innerHTML = '';
+        modal.classList.add('hidden');
     }
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+            const modal = document.getElementById('modal-ganti-berkas');
+            if (modal && !modal.classList.contains('hidden')) {
+                tutupModalGanti();
+            }
+        }
+    });
 </script>
 @endpush
 @endsection

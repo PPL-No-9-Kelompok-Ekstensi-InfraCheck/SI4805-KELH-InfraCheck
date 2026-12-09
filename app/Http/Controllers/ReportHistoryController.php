@@ -278,9 +278,10 @@ class ReportHistoryController extends Controller
             ?? $report->device?->deviceType?->nama_jenis
             ?? '-';
 
-        // Durasi penanganan (dari riwayat pertama sampai terakhir)
+        // Durasi penanganan (dihitung jika laporan sudah mencapai status akhir)
         $durasi = null;
-        if ($histories->count() >= 2) {
+        $statusAkhir = in_array($report->status?->nama_status, ['Selesai', 'Ditolak', 'Dibatalkan'], true);
+        if ($statusAkhir && $histories->count() >= 2) {
             $awal = $histories->first()?->waktu_perubahan;
             $akhir = $histories->last()?->waktu_perubahan;
             if ($awal && $akhir) {
@@ -288,12 +289,12 @@ class ReportHistoryController extends Controller
             }
         }
 
-        // Penilaian pelapor (dari komentar dengan rating)
+        // Penilaian pelapor (ambil komentar terbaru milik pelapor yang memiliki rating)
         $penilaian = null;
         $komenPelapor = $report->comments
-            ->filter(fn ($c) => (int) $c->id_pengguna === (int) $report->id_pelapor)
-            ->first();
-        if ($komenPelapor && $komenPelapor->rating !== null) {
+            ->filter(fn ($c) => (int) $c->id_pengguna === (int) $report->id_pelapor && $c->rating !== null)
+            ->last();
+        if ($komenPelapor) {
             $penilaian = $komenPelapor->rating;
         }
 

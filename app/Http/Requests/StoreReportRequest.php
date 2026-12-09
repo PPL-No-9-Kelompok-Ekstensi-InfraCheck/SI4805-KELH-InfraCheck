@@ -9,10 +9,11 @@ class StoreReportRequest extends FormRequest
 {
     /**
      * Menentukan apakah pengguna yang mengirim request boleh mengajukan laporan.
+     * Pembuatan laporan hanya untuk pemegang hak akses Tambah Laporan.
      */
     public function authorize(): bool
     {
-        return true;
+        return $this->user()?->hasPermission('reports.create') ?? false;
     }
 
     /**

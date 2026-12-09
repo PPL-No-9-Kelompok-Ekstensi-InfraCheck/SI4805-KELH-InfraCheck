@@ -92,9 +92,11 @@ Route::middleware('auth')->group(function () {
     });
 
     // PBI 10 & 11 - Pembuatan dan Pemantauan Laporan Kerusakan (Pelapor)
-    Route::get('/laporan/buat', [ReportController::class, 'create'])->name('reports.create');
-    Route::post('/laporan', [ReportController::class, 'store'])->name('reports.store');
-    Route::get('/laporan/cek-duplikat', [ReportController::class, 'check'])->name('reports.check');
+    Route::middleware('permission:reports.create')->group(function () {
+        Route::get('/laporan/buat', [ReportController::class, 'create'])->name('reports.create');
+        Route::post('/laporan', [ReportController::class, 'store'])->name('reports.store');
+        Route::get('/laporan/cek-duplikat', [ReportController::class, 'check'])->name('reports.check');
+    });
     Route::get('/laporan', [ReportController::class, 'index'])->name('reports.index');
 
     // PBI 19 - Pemantauan Status Laporan (Admin dan Pimpinan)

@@ -262,4 +262,83 @@ class ReportHistoryTest extends TestCase
         $responseInvalid = $this->actingAs($admin)->get('/riwayat-penanganan?periode_mulai=2026-10-10&periode_selesai=2026-10-05');
         $responseInvalid->assertSessionHasErrors('periode_selesai');
     }
+
+    public function test_summary_handles_long_duration_ongoing_status_and_latest_rating(): void
+    {
+        $admin = $this->userByRole('Admin');
+        $pelapor = $this->userByRole('Pelapor');
+        $device = Device::firstOrFail();
+        $urgensi = \App\Models\UrgencyLevel::firstOrFail();
+        $statusAwal = \App\Models\ReportStatus::where('nama_status', 'Menunggu Verifikasi')->firstOrFail();
+        $statusVerif = \App\Models\ReportStatus::where('nama_status', 'Diverifikasi')->firstOrFail();
+        $statusSelesai = \App\Models\ReportStatus::where('nama_status', 'Selesai')->firstOrFail();
+
+        // 1. Laporan masih berjalan (2 riwayat status, tapi belum status akhir) -> "Sedang berlangsung"
+        $ongoingReport = Report::create([
+            'id_pelapor' => $pelapor->id_pengguna,
+            'id_perangkat' => $device->id_perangkat,
+            'id_ruangan' => $device->id_ruangan,
+            'id_status' => $statusVerif->id_status,
+            'id_urgensi' => $urgensi->id_urgensi,
+            'deskripsi_kerusakan' => 'Laporan masih berjalan',
+            'waktu_laporan' => now()->subDays(5),
+        ]);
+        StatusHistory::create([
+            'id_laporan' => $ongoingReport->id_laporan,
+            'id_status' => $statusAwal->id_status,
+            'id_pengubah' => $pelapor->id_pengguna,
+            'waktu_perubahan' => now()->subDays(5),
+        ]);
+        StatusHistory::create([
+            'id_laporan' => $ongoingReport->id_laporan,
+            'id_status' => $statusVerif->id_status,
+            'id_pengubah' => $admin->id_pengguna,
+            'waktu_perubahan' => now()->subDays(3),
+        ]);
+
+        $responseOngoing = $this->actingAs($admin)->get('/riwayat-penanganan/' . $ongoingReport->id_laporan);
+        $responseOngoing->assertOk();
+        $responseOngoing->assertSee('Sedang berlangsung');
+
+        // 2. Laporan selesai dengan durasi > 1 bulan (35 hari 3 jam) dan beberapa komentar rating
+        $finishedReport = Report::create([
+            'id_pelapor' => $pelapor->id_pengguna,
+            'id_perangkat' => $device->id_perangkat,
+            'id_ruangan' => $device->id_ruangan,
+            'id_status' => $statusSelesai->id_status,
+            'id_urgensi' => $urgensi->id_urgensi,
+            'deskripsi_kerusakan' => 'Laporan selesai lebih dari sebulan',
+            'waktu_laporan' => now()->subDays(35)->subHours(3),
+        ]);
+        $start = now()->subDays(35)->subHours(3);
+        StatusHistory::create([
+            'id_laporan' => $finishedReport->id_laporan,
+            'id_status' => $statusAwal->id_status,
+            'id_pengubah' => $pelapor->id_pengguna,
+            'waktu_perubahan' => $start,
+        ]);
+        StatusHistory::create([
+            'id_laporan' => $finishedReport->id_laporan,
+            'id_status' => $statusSelesai->id_status,
+            'id_pengubah' => $admin->id_pengguna,
+            'waktu_perubahan' => $start->copy()->addDays(35)->addHours(3),
+        ]);
+        \App\Models\Comment::create([
+            'id_laporan' => $finishedReport->id_laporan,
+            'id_pengguna' => $pelapor->id_pengguna,
+            'isi_tanggapan' => "[Belum Sesuai] Penilaian: ★★☆☆☆ (2/5)\nPerlu perbaikan ulang.",
+            'waktu_tanggapan' => now()->subDays(2),
+        ]);
+        \App\Models\Comment::create([
+            'id_laporan' => $finishedReport->id_laporan,
+            'id_pengguna' => $pelapor->id_pengguna,
+            'isi_tanggapan' => "[Sudah Sesuai] Penilaian: ★★★★★ (5/5)\nSudah normal.",
+            'waktu_tanggapan' => now()->subDay(),
+        ]);
+
+        $responseFinished = $this->actingAs($admin)->get('/riwayat-penanganan/' . $finishedReport->id_laporan);
+        $responseFinished->assertOk();
+        $responseFinished->assertSee('35 hari 3 jam');
+        $responseFinished->assertSee('5 / 5');
+    }
 }

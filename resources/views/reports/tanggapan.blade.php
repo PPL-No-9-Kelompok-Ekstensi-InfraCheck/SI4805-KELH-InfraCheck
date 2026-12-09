@@ -125,7 +125,7 @@
 
             {{-- Dokumentasi hasil perbaikan --}}
             @php
-                $allDocs = $report->assignments?->flatMap->progressUpdates?->flatMap->documents ?? collect();
+                $allDocs = $report->latestAssignment?->progressUpdates?->flatMap->documents ?? collect();
                 $fotoSebelum = $allDocs->where('jenis_dokumentasi', 'Sebelum')->first();
                 $fotoSesudah = $allDocs->where('jenis_dokumentasi', 'Sesudah')->first();
             @endphp
@@ -133,7 +133,7 @@
                 <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">Dokumentasi hasil perbaikan</h4>
                 <div class="grid grid-cols-2 gap-3.5">
                     @if ($fotoSebelum)
-                        <a href="{{ $fotoSebelum->url }}" target="_blank" class="h-32 rounded-lg bg-slate-100 border border-slate-200 overflow-hidden group block">
+                        <a href="{{ $fotoSebelum->url }}" target="_blank" rel="noopener noreferrer" class="h-32 rounded-lg bg-slate-100 border border-slate-200 overflow-hidden group block">
                             <img src="{{ $fotoSebelum->url }}" alt="Foto sebelum" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200">
                         </a>
                     @else
@@ -146,7 +146,7 @@
                     @endif
 
                     @if ($fotoSesudah)
-                        <a href="{{ $fotoSesudah->url }}" target="_blank" class="h-32 rounded-lg bg-slate-100 border border-slate-200 overflow-hidden group block">
+                        <a href="{{ $fotoSesudah->url }}" target="_blank" rel="noopener noreferrer" class="h-32 rounded-lg bg-slate-100 border border-slate-200 overflow-hidden group block">
                             <img src="{{ $fotoSesudah->url }}" alt="Foto sesudah" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200">
                         </a>
                     @else

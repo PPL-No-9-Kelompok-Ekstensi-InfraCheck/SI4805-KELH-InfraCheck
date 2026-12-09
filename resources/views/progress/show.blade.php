@@ -68,10 +68,12 @@
                     </div>
 
                     <div class="flex items-center gap-2">
-                        <a href="{{ route('documents.create', $assignment) }}"
-                           class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition-colors shadow-sm">
-                            📷 Dokumentasi Hasil
-                        </a>
+                        @can('viewAssignment', [\App\Models\RepairDocument::class, $assignment])
+                            <a href="{{ route('documents.create', $assignment) }}"
+                               class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition-colors shadow-sm">
+                                📷 Dokumentasi Hasil
+                            </a>
+                        @endcan
                         @if ($canManage)
                             <a href="{{ route('progress.create', $assignment) }}"
                                class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors shadow-sm">
@@ -125,7 +127,7 @@
                                         <div class="flex flex-wrap gap-2.5">
                                             @foreach ($progress->documents as $doc)
                                                 <div class="group relative rounded border border-slate-200 overflow-hidden bg-slate-50">
-                                                    <a href="{{ $doc->url }}" target="_blank" class="block w-16 h-16 bg-slate-200">
+                                                    <a href="{{ $doc->url }}" target="_blank" rel="noopener noreferrer" class="block w-16 h-16 bg-slate-200">
                                                         <img src="{{ $doc->url }}" alt="{{ $doc->jenis_dokumentasi }}" class="w-full h-full object-cover">
                                                     </a>
                                                     <span class="absolute bottom-0 inset-x-0 bg-slate-900/70 text-white text-[9px] text-center font-bold px-1 py-0.5 truncate">

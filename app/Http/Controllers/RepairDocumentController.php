@@ -8,8 +8,8 @@ use App\Models\Assignment;
 use App\Models\RepairDocument;
 use App\Models\ReportStatus;
 use App\Models\StatusHistory;
+use App\Policies\RepairDocumentPolicy;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -35,7 +35,6 @@ class RepairDocumentController extends Controller
                 'report.room.building',
                 'report.status',
                 'technician',
-                'latestProgress',
                 'progressUpdates' => fn ($q) => $q->with('documents'),
             ])
             ->when($user->hasRole('Teknisi'), function ($query) use ($user) {
@@ -70,16 +69,28 @@ class RepairDocumentController extends Controller
         ]);
 
         $canManage = Gate::allows('upload', [RepairDocument::class, $assignment]);
-        $isLocked = (new \App\Policies\RepairDocumentPolicy())->terkunci($assignment);
+        $isLocked = RepairDocumentPolicy::isTerkunci($assignment);
+        $isInactiveAssignment = strtolower((string) $assignment->status_penugasan) !== 'aktif';
 
-        // Kumpulkan semua dokumen yang sudah ada pada penugasan ini
-        $existingDocuments = RepairDocument::query()
-            ->whereHas('progress', fn ($q) => $q->where('id_penugasan', $assignment->id_penugasan))
-            ->orderBy('waktu_unggah')
-            ->get()
+        // Kumpulkan seluruh dokumen dari relasi progressUpdates yang sudah di-load (hindari query ganda & N+1 policy)
+        $existingDocuments = $assignment->progressUpdates
+            ->flatMap(function ($progress) use ($assignment) {
+                $progress->setRelation('assignment', $assignment);
+
+                return $progress->documents->each(function (RepairDocument $doc) use ($progress) {
+                    $doc->setRelation('progress', $progress);
+                });
+            })
+            ->sortBy('waktu_unggah')
             ->groupBy('jenis_dokumentasi');
 
-        return view('documents.create', compact('assignment', 'canManage', 'isLocked', 'existingDocuments'));
+        return view('documents.create', compact(
+            'assignment',
+            'canManage',
+            'isLocked',
+            'isInactiveAssignment',
+            'existingDocuments'
+        ));
     }
 
     /**
@@ -138,8 +149,8 @@ class RepairDocumentController extends Controller
                     }
                 }
 
-                // 5. Perbarui kondisi perangkat jika dipilih
-                if (! empty($validated['kondisi_perangkat']) && $assignment->report?->device) {
+                // 5. Perbarui kondisi perangkat hanya saat perbaikan ditandai selesai
+                if ($tandaiSelesai && ! empty($validated['kondisi_perangkat']) && $assignment->report?->device) {
                     $assignment->report->device->update([
                         'kondisi' => $validated['kondisi_perangkat'],
                     ]);

@@ -10,6 +10,7 @@ use App\Models\ReportStatus;
 use App\Models\StatusHistory;
 use App\Policies\RepairDocumentPolicy;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -21,12 +22,18 @@ class RepairDocumentController extends Controller
     /**
      * Menampilkan daftar penugasan untuk pengelolaan / pemantauan dokumentasi hasil perbaikan.
      */
-    public function index(): View
+    public function index(Request $request): View
     {
         $user = Auth::user();
 
         if (! $user->hasPermission('repair-documents.view')) {
             abort(403, 'Anda tidak memiliki hak akses untuk melihat dokumentasi perbaikan.');
+        }
+
+        $search = trim((string) $request->query('q', ''));
+        $kelengkapan = (string) $request->query('kelengkapan', 'semua');
+        if (! in_array($kelengkapan, ['semua', 'lengkap', 'belum_lengkap'], true)) {
+            $kelengkapan = 'semua';
         }
 
         $assignments = Assignment::query()
@@ -43,10 +50,43 @@ class RepairDocumentController extends Controller
             ->when($user->hasRole('Pelapor'), function ($query) use ($user) {
                 $query->whereHas('report', fn ($q) => $q->where('id_pelapor', $user->id_pengguna));
             })
-            ->orderByDesc('waktu_penugasan')
-            ->get();
+            ->when($search !== '', function ($query) use ($search) {
+                $reportId = null;
+                if (preg_match('/^(?:LP-\d{4}-)?0*(\d+)$/i', $search, $matches)) {
+                    $reportId = (int) $matches[1];
+                }
 
-        return view('documents.index', compact('assignments'));
+                $query->whereHas('report', function ($reportQuery) use ($search, $reportId) {
+                    $reportQuery->where(function ($inner) use ($search, $reportId) {
+                        if ($reportId !== null) {
+                            $inner->orWhere('id_laporan', $reportId);
+                        }
+
+                        $inner->orWhereHas('device', function ($deviceQuery) use ($search) {
+                            $deviceQuery->where('nama_perangkat', 'like', "%{$search}%")
+                                ->orWhere('kode_aset', 'like', "%{$search}%");
+                        })->orWhereHas('room', function ($roomQuery) use ($search) {
+                            $roomQuery->where('nama_ruangan', 'like', "%{$search}%")
+                                ->orWhereHas('building', fn ($b) => $b->where('nama_gedung', 'like', "%{$search}%"));
+                        });
+                    });
+                });
+            })
+            ->when($kelengkapan === 'lengkap', function ($query) {
+                $query->whereHas('progressUpdates.documents', fn ($q) => $q->where('jenis_dokumentasi', 'Sebelum'))
+                    ->whereHas('progressUpdates.documents', fn ($q) => $q->where('jenis_dokumentasi', 'Sesudah'));
+            })
+            ->when($kelengkapan === 'belum_lengkap', function ($query) {
+                $query->where(function ($inner) {
+                    $inner->whereDoesntHave('progressUpdates.documents', fn ($q) => $q->where('jenis_dokumentasi', 'Sebelum'))
+                        ->orWhereDoesntHave('progressUpdates.documents', fn ($q) => $q->where('jenis_dokumentasi', 'Sesudah'));
+                });
+            })
+            ->orderByDesc('waktu_penugasan')
+            ->paginate(15)
+            ->withQueryString();
+
+        return view('documents.index', compact('assignments', 'search', 'kelengkapan'));
     }
 
     /**

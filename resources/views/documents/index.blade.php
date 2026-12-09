@@ -21,15 +21,50 @@
             </p>
         </div>
         <span class="inline-flex items-center gap-1.5 self-start px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600">
-            {{ $assignments->count() }} penugasan
+            {{ $assignments->total() }} penugasan
         </span>
     </div>
+
+    <!-- Pencarian & Filter Kelengkapan -->
+    <form method="GET" action="{{ route('documents.index') }}" class="bg-white rounded-xl shadow-sm border border-slate-200/80 p-4 mb-5">
+        <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+            <div class="flex-1">
+                <input type="text"
+                       name="q"
+                       value="{{ $search ?? '' }}"
+                       placeholder="Cari nomor laporan, perangkat, kode aset, ruangan, atau gedung..."
+                       class="w-full text-xs rounded-lg border border-slate-200 px-3.5 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
+            </div>
+            <div class="sm:w-56">
+                <select name="kelengkapan"
+                        class="w-full text-xs rounded-lg border border-slate-200 px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500">
+                    <option value="semua" @selected(($kelengkapan ?? 'semua') === 'semua')>Semua kelengkapan bukti</option>
+                    <option value="lengkap" @selected(($kelengkapan ?? 'semua') === 'lengkap')>Lengkap (Sebelum &amp; Sesudah)</option>
+                    <option value="belum_lengkap" @selected(($kelengkapan ?? 'semua') === 'belum_lengkap')>Belum Lengkap</option>
+                </select>
+            </div>
+            <div class="flex items-center gap-2">
+                <button type="submit"
+                        class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors shadow-sm">
+                    Terapkan
+                </button>
+                @if (($search ?? '') !== '' || ($kelengkapan ?? 'semua') !== 'semua')
+                    <a href="{{ route('documents.index') }}"
+                       class="px-3.5 py-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-semibold transition-colors">
+                        Reset
+                    </a>
+                @endif
+            </div>
+        </div>
+    </form>
 
     <div class="bg-white rounded-xl shadow-sm border border-slate-200/80 overflow-hidden">
         @if ($assignments->isEmpty())
             <div class="px-6 py-14 text-center">
                 <p class="text-3xl mb-3">📷</p>
-                <p class="text-sm font-semibold text-slate-700">Belum ada penugasan untuk didokumentasikan</p>
+                <p class="text-sm font-semibold text-slate-700">
+                    {{ ($search ?? '') !== '' || ($kelengkapan ?? 'semua') !== 'semua' ? 'Tidak ada penugasan yang cocok dengan filter' : 'Belum ada penugasan untuk didokumentasikan' }}
+                </p>
                 <p class="text-xs text-slate-500 mt-1">
                     @if ($isTeknisi)
                         Penugasan perbaikan yang ditetapkan untuk Anda akan muncul di sini.
@@ -118,6 +153,12 @@
                     </tbody>
                 </table>
             </div>
+
+            @if ($assignments->hasPages())
+                <div class="px-6 py-4 border-t border-slate-100 bg-slate-50/40">
+                    {{ $assignments->links() }}
+                </div>
+            @endif
         @endif
     </div>
 @endsection

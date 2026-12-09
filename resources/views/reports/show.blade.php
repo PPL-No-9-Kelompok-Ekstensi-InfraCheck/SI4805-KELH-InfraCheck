@@ -269,6 +269,11 @@
         'Tinggi' => 'bg-amber-50 text-amber-700 border-amber-200',
         'Kritis' => 'bg-red-50 text-red-600 border-red-200',
     ];
+
+    $progresTerakhir = $penugasan?->progressUpdates?->first();
+    $jumlahTahapTercapai = collect($progres['tahapan'])->where('tercapai', true)->count();
+    $totalTahap = count($progres['tahapan']);
+    $jumlahFoto = $laporan->photos->count();
 @endphp
 
 @section('konten')
@@ -309,12 +314,37 @@
         </div>
     </div>
 
+    <!-- Banner tanggapan perbaikan selesai (konsisten dengan PBI 20) -->
+    @if ((int) $laporan->id_pelapor === (int) auth()->id() && $namaStatus === 'Selesai')
+        <div class="rounded-xl border border-pink-200 bg-pink-50/70 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shadow-sm">
+            <div>
+                <h4 class="text-sm font-bold text-pink-900">Perbaikan Selesai &mdash; Mohon Tanggapan Anda</h4>
+                <p class="text-xs text-pink-700 mt-0.5">
+                    Sampaikan konfirmasi kesesuaian dan penilaian layanan atas penanganan perbaikan perangkat ini.
+                </p>
+            </div>
+            <a href="{{ route('reports.comments.create', $laporan) }}"
+               class="inline-flex items-center justify-center rounded-lg bg-[#e11467] hover:bg-[#c90f58] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors shrink-0">
+                Beri / Kelola Tanggapan &rarr;
+            </a>
+        </div>
+    @endif
+
     <!-- Indikator progres -->
     <div class="bg-white rounded-xl shadow-sm border border-slate-200/80 p-6">
         <div class="flex items-center justify-between gap-4">
             <div>
                 <h3 class="text-sm font-bold text-slate-900">Progres Penanganan</h3>
-                <p class="text-xs text-slate-500 mt-0.5">Tahapan pemantauan laporan kerusakan Anda.</p>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    @if ($progres['statusPenutup'])
+                        Tahapan pemantauan laporan kerusakan Anda.
+                    @else
+                        Tahap {{ $jumlahTahapTercapai }} dari {{ $totalTahap }} tahapan pemantauan laporan.
+                        @if ($progresTerakhir)
+                            &middot; Pembaruan teknisi terakhir {{ $progresTerakhir->waktu_progres?->translatedFormat('d M Y, H:i') ?? '-' }} WIB.
+                        @endif
+                    @endif
+                </p>
             </div>
             <span class="text-2xl font-bold {{ $namaStatus === 'Ditolak' ? 'text-red-600' : ($namaStatus === 'Selesai' ? 'text-emerald-600' : 'text-blue-700') }}">
                 {{ $progres['persentase'] }}%
@@ -425,7 +455,12 @@
             <!-- Foto dokumentasi -->
             @if ($laporan->photos->isNotEmpty())
                 <div class="bg-white rounded-xl shadow-sm border border-slate-200/80 p-6">
-                    <h3 class="text-sm font-bold text-slate-900 mb-4">Foto Dokumentasi Kerusakan</h3>
+                    <div class="flex items-center justify-between gap-3 mb-4">
+                        <h3 class="text-sm font-bold text-slate-900">Foto Dokumentasi Kerusakan</h3>
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                            {{ $jumlahFoto }} foto terlampir
+                        </span>
+                    </div>
                     <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
                         @foreach ($laporan->photos as $foto)
                             <a href="{{ asset($foto->lokasi_berkas) }}" target="_blank" rel="noopener" class="group">

@@ -27,7 +27,7 @@ class StoreRepairDocumentRequest extends FormRequest
     public function rules(): array
     {
         $aturanFoto = ['nullable', 'array', 'max:10'];
-        $aturanBerkas = ['file', 'mimes:jpg,jpeg,png', 'max:2048'];
+        $aturanBerkas = ['file', 'image', 'mimes:jpg,jpeg,png', 'max:2048'];
 
         return [
             'tindakan' => ['nullable', 'required_if:tandai_selesai,1', 'string', 'max:1200'],
@@ -45,7 +45,7 @@ class StoreRepairDocumentRequest extends FormRequest
 
     /**
      * Foto Sebelum dan Sesudah wajib ada ketika perbaikan ditandai selesai
-     * (termasuk foto yang sudah diunggah sebelumnya).
+     * (termasuk foto yang sudah diunggah sebelumnya sebagai draf).
      */
     public function withValidator(Validator $validator): void
     {
@@ -55,13 +55,11 @@ class StoreRepairDocumentRequest extends FormRequest
                 $baru[$jenis] = count((array) $this->file($field));
             }
 
-            if (array_sum($baru) === 0) {
-                $validator->errors()->add('foto', 'Unggah minimal satu foto dokumentasi.');
-
-                return;
-            }
-
             if (! $this->boolean('tandai_selesai')) {
+                if (array_sum($baru) === 0) {
+                    $validator->errors()->add('foto', 'Unggah minimal satu foto dokumentasi.');
+                }
+
                 return;
             }
 
@@ -96,6 +94,9 @@ class StoreRepairDocumentRequest extends FormRequest
             'foto_sebelum.max' => 'Foto Sebelum maksimal 10 berkas.',
             'foto_selama.max' => 'Foto Selama maksimal 10 berkas.',
             'foto_sesudah.max' => 'Foto Sesudah maksimal 10 berkas.',
+            'foto_sebelum.*.image' => 'Foto Sebelum harus berupa gambar yang valid.',
+            'foto_selama.*.image' => 'Foto Selama harus berupa gambar yang valid.',
+            'foto_sesudah.*.image' => 'Foto Sesudah harus berupa gambar yang valid.',
             'foto_sebelum.*.mimes' => 'Foto Sebelum harus berformat JPG, JPEG, atau PNG.',
             'foto_selama.*.mimes' => 'Foto Selama harus berformat JPG, JPEG, atau PNG.',
             'foto_sesudah.*.mimes' => 'Foto Sesudah harus berformat JPG, JPEG, atau PNG.',

@@ -7,7 +7,6 @@ use App\Models\Device;
 use App\Models\InfrastructureCategory;
 use App\Models\Report;
 use App\Models\ReportStatus;
-use App\Support\ReportStatusPresenter;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;

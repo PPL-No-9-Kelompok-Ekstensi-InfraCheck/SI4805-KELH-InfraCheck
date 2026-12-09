@@ -218,7 +218,7 @@
                                         {{ $item->nomor_laporan }}
                                     </a>
                                     <p class="text-slate-500 text-[11px] mt-0.5 line-clamp-1">
-                                        {{ $item->waktu_laporan?->translatedFormat('M Y') }} &middot; {{ Str::limit($item->deskripsi_kerusakan, 30) }}
+                                        {{ ReportStatusPresenter::formatDate($item->waktu_laporan, 'M Y') }} &middot; {{ Str::limit($item->deskripsi_kerusakan, 30) }}
                                     </p>
                                 </div>
                                 <span class="inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold shrink-0 {{ ReportStatusPresenter::badge($item->status?->nama_status) }}">

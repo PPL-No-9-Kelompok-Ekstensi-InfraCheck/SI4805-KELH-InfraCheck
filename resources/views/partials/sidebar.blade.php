@@ -6,7 +6,7 @@
     $linkClass = 'flex items-center px-3.5 py-1.5 rounded-lg text-blue-100 hover:bg-blue-700/60 hover:text-white text-sm transition-colors';
     $activeClass = 'flex items-center px-3.5 py-1.5 rounded-lg bg-blue-600/70 text-white font-medium text-sm transition-colors shadow-sm';
     $showMasterData = $canAny(['buildings.view', 'rooms.view', 'categories.view', 'device-types.view', 'devices.view']);
-    $showReports = $canAny(['reports.view', 'reports.create', 'report-verification.view', 'report-priorities.view', 'assignments.view', 'schedules.view']);
+    $showReports = $canAny(['reports.view', 'reports.create', 'report-verification.view', 'report-priorities.view', 'assignments.view', 'schedules.view', 'progress.view']);
     $showMonitoring = $canAny(['report-statuses.view', 'report-histories.view']);
     $showSettings = $can('users.view') || $sidebarUser?->isAdmin();
 @endphp
@@ -42,19 +42,19 @@
                     </p>
                 </div>
                 @if ($can('buildings.view'))
-                    <a href="#" class="{{ $linkClass }}">Gedung</a>
+                    <a href="{{ Route::has('buildings.index') ? route('buildings.index') : '#' }}" class="{{ ($activeNav === 'buildings' || request()->routeIs('buildings.*')) ? $activeClass : $linkClass }}">Gedung</a>
                 @endif
                 @if ($can('rooms.view'))
-                    <a href="#" class="{{ $linkClass }}">Ruangan</a>
+                    <a href="{{ Route::has('rooms.index') ? route('rooms.index') : '#' }}" class="{{ ($activeNav === 'rooms' || request()->routeIs('rooms.*')) ? $activeClass : $linkClass }}">Ruangan</a>
                 @endif
                 @if ($can('categories.view'))
                     <a href="#" class="{{ $linkClass }}">Kategori Infrastruktur</a>
                 @endif
                 @if ($can('device-types.view'))
-                    <a href="#" class="{{ $linkClass }}">Jenis Perangkat</a>
+                    <a href="{{ Route::has('device-types.index') ? route('device-types.index') : '#' }}" class="{{ request()->routeIs('device-types.*') ? $activeClass : $linkClass }}">Jenis Perangkat</a>
                 @endif
                 @if ($can('devices.view'))
-                    <a href="#" class="{{ $linkClass }}">Perangkat</a>
+                    <a href="{{ Route::has('devices.index') ? route('devices.index') : '#' }}" class="{{ request()->routeIs('devices.*') ? $activeClass : $linkClass }}">Perangkat</a>
                 @endif
             @endif
 
@@ -65,20 +65,26 @@
                         LAPORAN
                     </p>
                 </div>
+                @if ($can('reports.create'))
+                    <a href="{{ Route::has('reports.create') ? route('reports.create') : '#' }}" data-menu="reports-create" class="{{ request()->routeIs('reports.create') ? $activeClass : $linkClass }}">Buat Laporan</a>
+                @endif
                 @if ($can('reports.view'))
-                    <a href="#" data-menu="reports" class="{{ $linkClass }}">Laporan</a>
+                    <a href="{{ Route::has('reports.index') ? route('reports.index') : '#' }}" data-menu="reports" class="{{ request()->routeIs('reports.index', 'reports.show') ? $activeClass : $linkClass }}">Laporan</a>
                 @endif
                 @if ($can('report-verification.view'))
-                    <a href="#" class="{{ $linkClass }}">Verifikasi Laporan</a>
+                    <a href="{{ Route::has('admin.verification.index') ? route('admin.verification.index') : '#' }}" class="{{ request()->routeIs('admin.verification.*') ? $activeClass : $linkClass }}">Verifikasi Laporan</a>
                 @endif
                 @if ($can('report-priorities.view'))
                     <a href="#" class="{{ $linkClass }}">Prioritas Penanganan</a>
                 @endif
                 @if ($can('assignments.view'))
-                    <a href="#" class="{{ $linkClass }}">Penugasan Teknisi</a>
+                    <a href="{{ Route::has('admin.assignment.create') ? route('admin.assignment.create') : '#' }}" class="{{ request()->routeIs('admin.assignment.*') ? $activeClass : $linkClass }}">Penugasan Teknisi</a>
                 @endif
                 @if ($can('schedules.view'))
-                    <a href="#" class="{{ $linkClass }}">Jadwal Perbaikan</a>
+                    <a href="{{ Route::has('schedules.index') ? route('schedules.index') : '#' }}" class="{{ request()->routeIs('schedules.*') ? $activeClass : $linkClass }}">Jadwal Perbaikan</a>
+                @endif
+                @if ($can('progress.view'))
+                    <a href="{{ Route::has('progress.index') ? route('progress.index') : '#' }}" class="{{ request()->routeIs('progress.*') ? $activeClass : $linkClass }}">Progres Perbaikan</a>
                 @endif
             @endif
 
@@ -90,7 +96,7 @@
                     </p>
                 </div>
                 @if ($can('report-statuses.view'))
-                    <a href="#" class="{{ $linkClass }}">Status Laporan</a>
+                    <a href="{{ Route::has('reports.status') ? route('reports.status') : '#' }}" class="{{ request()->routeIs('reports.status') ? $activeClass : $linkClass }}">Status Laporan</a>
                 @endif
                 @if ($can('report-histories.view'))
                     <a href="#" class="{{ $linkClass }}">Riwayat Penanganan</a>

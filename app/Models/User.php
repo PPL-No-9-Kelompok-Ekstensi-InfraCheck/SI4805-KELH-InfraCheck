@@ -79,12 +79,47 @@ class User extends Authenticatable
     }
 
     /**
-     * Mengecek apakah pengguna memiliki role dengan nama tertentu.
+     * Relasi ke penugasan sebagai teknisi.
      */
-    public function hasRole(string $name): bool
+    public function technicianAssignments()
     {
-        return $this->role !== null
-            && strcasecmp($this->role->nama_peran, $name) === 0;
+        return $this->hasMany(Assignment::class, 'id_teknisi', 'id_pengguna');
+    }
+
+    /**
+     * Relasi ke penugasan yang sedang aktif.
+     */
+    public function activeAssignments()
+    {
+        return $this->hasMany(Assignment::class, 'id_teknisi', 'id_pengguna')->where('status_penugasan', 'aktif');
+    }
+
+    /**
+     * Accessor keahlian teknisi (dari kolom unit atau default).
+     */
+    public function getKeahlianAttribute(): string
+    {
+        return $this->unit ?: 'Infrastruktur Umum';
+    }
+
+    /**
+     * Mengecek apakah pengguna memiliki role dengan nama tertentu.
+     *
+     * @param  string|list<string>  $name
+     */
+    public function hasRole(string|array $name): bool
+    {
+        if ($this->role === null) {
+            return false;
+        }
+
+        foreach ((array) $name as $roleName) {
+            if (strcasecmp($this->role->nama_peran, $roleName) === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

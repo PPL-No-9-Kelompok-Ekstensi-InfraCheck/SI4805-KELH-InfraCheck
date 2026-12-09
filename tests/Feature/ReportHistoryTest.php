@@ -119,6 +119,64 @@ class ReportHistoryTest extends TestCase
         $this->assertGreaterThan(0, $response->viewData('devices')->total());
     }
 
+    public function test_devices_tab_links_only_to_accessible_report_for_teknisi(): void
+    {
+        $teknisis = User::query()
+            ->whereHas('role', fn ($query) => $query->where('nama_peran', 'Teknisi'))
+            ->get();
+        $this->assertGreaterThanOrEqual(2, $teknisis->count());
+
+        $teknisiA = $teknisis[0];
+        $teknisiB = $teknisis[1];
+        $admin = $this->userByRole('Admin');
+        $pelapor = $this->userByRole('Pelapor');
+        $device = Device::firstOrFail();
+        $status = \App\Models\ReportStatus::firstOrFail();
+        $urgensi = \App\Models\UrgencyLevel::firstOrFail();
+
+        // Laporan lebih lama ditugaskan ke Teknisi A
+        $reportA = Report::create([
+            'id_pelapor' => $pelapor->id_pengguna,
+            'id_perangkat' => $device->id_perangkat,
+            'id_ruangan' => $device->id_ruangan,
+            'id_status' => $status->id_status,
+            'id_urgensi' => $urgensi->id_urgensi,
+            'deskripsi_kerusakan' => 'Laporan Teknisi A',
+            'waktu_laporan' => now()->subDays(2),
+        ]);
+        \App\Models\Assignment::create([
+            'id_laporan' => $reportA->id_laporan,
+            'id_teknisi' => $teknisiA->id_pengguna,
+            'id_admin_penugas' => $admin->id_pengguna,
+            'waktu_penugasan' => now()->subDays(2),
+            'status_penugasan' => 'aktif',
+        ]);
+
+        // Laporan lebih baru pada perangkat yang sama ditugaskan ke Teknisi B
+        $reportB = Report::create([
+            'id_pelapor' => $pelapor->id_pengguna,
+            'id_perangkat' => $device->id_perangkat,
+            'id_ruangan' => $device->id_ruangan,
+            'id_status' => $status->id_status,
+            'id_urgensi' => $urgensi->id_urgensi,
+            'deskripsi_kerusakan' => 'Laporan Teknisi B',
+            'waktu_laporan' => now()->subDay(),
+        ]);
+        \App\Models\Assignment::create([
+            'id_laporan' => $reportB->id_laporan,
+            'id_teknisi' => $teknisiB->id_pengguna,
+            'id_admin_penugas' => $admin->id_pengguna,
+            'waktu_penugasan' => now()->subDay(),
+            'status_penugasan' => 'aktif',
+        ]);
+
+        $response = $this->actingAs($teknisiA)->get('/riwayat-penanganan?tab=perangkat&cari=' . $device->kode_aset);
+
+        $response->assertOk();
+        $response->assertSee('/riwayat-penanganan/' . $reportA->id_laporan);
+        $response->assertDontSee('/riwayat-penanganan/' . $reportB->id_laporan);
+    }
+
     public function test_filter_by_search_query(): void
     {
         $admin = $this->userByRole('Admin');

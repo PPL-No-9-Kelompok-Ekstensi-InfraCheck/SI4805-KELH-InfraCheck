@@ -241,7 +241,7 @@
                                 </td>
                                 <td class="px-4 py-3 whitespace-nowrap text-right">
                                     @php
-                                        $lastReport = $device->reports()->latest('waktu_laporan')->first();
+                                        $lastReport = $device->reports->first();
                                     @endphp
                                     @if ($lastReport)
                                         <a href="{{ route('histories.show', $lastReport) }}"

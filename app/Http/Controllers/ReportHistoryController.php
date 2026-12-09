@@ -10,6 +10,7 @@ use App\Models\ReportStatus;
 use App\Support\ReportStatusPresenter;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -132,6 +133,10 @@ class ReportHistoryController extends Controller
         }
 
         $devices = $deviceQuery
+            ->with(['reports' => function ($q) use ($user) {
+                $this->applyRoleScope($q, $user);
+                $q->orderByDesc('waktu_laporan')->orderByDesc('id_laporan');
+            }])
             ->withCount(['reports' => function (Builder $q) use ($user) {
                 $this->applyRoleScope($q, $user);
                 $q->where('waktu_laporan', '>=', now()->subMonths(12));
@@ -164,7 +169,7 @@ class ReportHistoryController extends Controller
     /**
      * Menerapkan batasan akses berdasarkan role pengguna.
      */
-    private function applyRoleScope(Builder $query, $user): void
+    private function applyRoleScope(Builder|Relation $query, $user): void
     {
         if ($user->hasRole(['Admin', 'Pimpinan'])) {
             return; // Lihat semua

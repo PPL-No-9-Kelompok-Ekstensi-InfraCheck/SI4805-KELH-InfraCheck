@@ -28,7 +28,7 @@
           class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 mb-6">
         <input type="hidden" name="tab" value="{{ $tab ?? 'laporan' }}">
 
-        <div class="grid grid-cols-1 md:grid-cols-3 {{ ! $isPerangkat ? 'xl:grid-cols-5' : 'xl:grid-cols-3' }} gap-3">
+        <div class="grid grid-cols-1 md:grid-cols-3 {{ ! $isPerangkat ? 'xl:grid-cols-6' : 'xl:grid-cols-3' }} gap-3">
             <div>
                 <label for="gedung" class="block text-xs font-semibold text-slate-600 mb-1.5">Gedung</label>
                 <select id="gedung" name="gedung"
@@ -72,6 +72,12 @@
                 <div>
                     <label for="periode_mulai" class="block text-xs font-semibold text-slate-600 mb-1.5">Periode Mulai</label>
                     <input type="date" id="periode_mulai" name="periode_mulai" value="{{ $filters['periode_mulai'] ?? '' }}"
+                           class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20">
+                </div>
+
+                <div>
+                    <label for="periode_selesai" class="block text-xs font-semibold text-slate-600 mb-1.5">Periode Selesai</label>
+                    <input type="date" id="periode_selesai" name="periode_selesai" value="{{ $filters['periode_selesai'] ?? '' }}"
                            class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20">
                 </div>
             @endif

@@ -247,4 +247,19 @@ class ReportHistoryTest extends TestCase
         $response->assertOk();
         $response->assertSee($report->nomor_laporan);
     }
+
+    public function test_filter_by_period_range_and_rejects_invalid_period(): void
+    {
+        $admin = $this->userByRole('Admin');
+        $report = Report::firstOrFail();
+        $tanggal = $report->waktu_laporan->timezone('Asia/Jakarta')->format('Y-m-d');
+
+        $responseValid = $this->actingAs($admin)->get('/riwayat-penanganan?periode_mulai=' . $tanggal . '&periode_selesai=' . $tanggal);
+        $responseValid->assertOk();
+        $responseValid->assertSee('periode_selesai');
+        $responseValid->assertSee($report->nomor_laporan);
+
+        $responseInvalid = $this->actingAs($admin)->get('/riwayat-penanganan?periode_mulai=2026-10-10&periode_selesai=2026-10-05');
+        $responseInvalid->assertSessionHasErrors('periode_selesai');
+    }
 }

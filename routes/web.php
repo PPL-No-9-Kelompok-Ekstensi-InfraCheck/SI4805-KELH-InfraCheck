@@ -124,9 +124,17 @@ Route::middleware('auth')->group(function () {
     Route::delete('/jadwal-perbaikan/{schedule}', [RepairScheduleController::class, 'destroy'])->name('schedules.destroy');
 
     // PBI 18 - Mengelola Dokumentasi Hasil Perbaikan
-    Route::get('/dokumentasi-perbaikan', [RepairDocumentController::class, 'index'])->name('documents.index');
-    Route::get('/dokumentasi-perbaikan/{assignment}', [RepairDocumentController::class, 'create'])->name('documents.create');
-    Route::post('/dokumentasi-perbaikan/{assignment}', [RepairDocumentController::class, 'store'])->name('documents.store');
-    Route::put('/dokumentasi-perbaikan/berkas/{document}', [RepairDocumentController::class, 'update'])->name('documents.update');
-    Route::delete('/dokumentasi-perbaikan/berkas/{document}', [RepairDocumentController::class, 'destroy'])->name('documents.destroy');
+    Route::middleware('permission:repair-documents.view')->group(function () {
+        Route::get('/dokumentasi-perbaikan', [RepairDocumentController::class, 'index'])->name('documents.index');
+        Route::get('/dokumentasi-perbaikan/{assignment}', [RepairDocumentController::class, 'create'])->name('documents.create');
+    });
+    Route::post('/dokumentasi-perbaikan/{assignment}', [RepairDocumentController::class, 'store'])
+        ->middleware('permission:repair-documents.create')
+        ->name('documents.store');
+    Route::put('/dokumentasi-perbaikan/berkas/{document}', [RepairDocumentController::class, 'update'])
+        ->middleware('permission:repair-documents.update')
+        ->name('documents.update');
+    Route::delete('/dokumentasi-perbaikan/berkas/{document}', [RepairDocumentController::class, 'destroy'])
+        ->middleware('permission:repair-documents.delete')
+        ->name('documents.destroy');
 });

@@ -8,6 +8,7 @@ use App\Models\Report;
 use App\Models\ReportPhoto;
 use App\Models\ReportStatus;
 use App\Models\UrgencyLevel;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
@@ -24,16 +25,37 @@ class ReportController extends Controller
     {
         $pelapor = Auth::user();
         $filterStatus = trim((string) $request->query('status', ''));
+        $filterUrgensi = trim((string) $request->query('urgensi', ''));
+        $kataKunci = trim((string) $request->query('cari', ''));
 
         $laporan = Report::with(['device.room.building', 'status', 'urgency', 'assignments.progressUpdates'])
             ->milikPelapor($pelapor->id_pengguna)
             ->denganStatus($filterStatus)
+            ->denganUrgensi($filterUrgensi)
+            ->when($kataKunci !== '', function (Builder $query) use ($kataKunci) {
+                $query->where(function (Builder $subQuery) use ($kataKunci) {
+                    $pola = '%' . $kataKunci . '%';
+
+                    $subQuery->where('deskripsi_kerusakan', 'like', $pola)
+                        ->orWhereHas('device', function (Builder $perangkatQuery) use ($pola) {
+                            $perangkatQuery->where('nama_perangkat', 'like', $pola)
+                                ->orWhere('kode_aset', 'like', $pola);
+                        });
+
+                    // Mendukung pencarian nomor laporan lengkap (mis. LP-2026-0012) maupun angka ID
+                    if (preg_match('/^LP-\d{4}-(\d+)$/i', $kataKunci, $cocok) === 1) {
+                        $subQuery->orWhere('id_laporan', (int) $cocok[1]);
+                    } elseif (ctype_digit($kataKunci)) {
+                        $subQuery->orWhere('id_laporan', (int) $kataKunci);
+                    }
+                });
+            })
             ->orderByDesc('waktu_laporan')
             ->orderByDesc('id_laporan')
             ->paginate(10)
             ->withQueryString();
 
-        // Ringkasan laporan milik pelapor untuk kartu statistik
+        // Ringkasan laporan milik pelapor untuk kartu statistik (tidak terpengaruh filter)
         $seluruhLaporan = Report::with('status')
             ->milikPelapor($pelapor->id_pengguna)
             ->get();
@@ -48,9 +70,17 @@ class ReportController extends Controller
         ];
 
         $daftarStatus = ReportStatus::orderBy('id_status')->get();
+        $daftarUrgensi = UrgencyLevel::orderBy('id_urgensi')->get();
 
-        return view('reports.index', compact('laporan', 'ringkasan', 'daftarStatus', 'filterStatus'))
-            ->with('halamanAktif', 'reports.index');
+        return view('reports.index', compact(
+            'laporan',
+            'ringkasan',
+            'daftarStatus',
+            'daftarUrgensi',
+            'filterStatus',
+            'filterUrgensi',
+            'kataKunci',
+        ))->with('halamanAktif', 'reports.index');
     }
 
     /**

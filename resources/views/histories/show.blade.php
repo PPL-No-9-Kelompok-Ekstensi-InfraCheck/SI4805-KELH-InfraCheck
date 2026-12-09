@@ -172,12 +172,13 @@
                             @if ($ringkasan['durasi'])
                                 @php
                                     $d = $ringkasan['durasi'];
+                                    $totalHari = (int) $d->days;
                                     $durasiStr = [];
-                                    if ($d->d > 0) $durasiStr[] = $d->d . ' hari';
+                                    if ($totalHari > 0) $durasiStr[] = $totalHari . ' hari';
                                     if ($d->h > 0) $durasiStr[] = $d->h . ' jam';
                                     if ($d->i > 0 && empty($durasiStr)) $durasiStr[] = $d->i . ' menit';
                                 @endphp
-                                {{ !empty($durasiStr) ? implode(' ', $durasiStr) : '< 1 jam' }}
+                                {{ !empty($durasiStr) ? implode(' ', $durasiStr) : '< 1 menit' }}
                             @else
                                 <span class="text-slate-400 font-normal">Sedang berlangsung</span>
                             @endif

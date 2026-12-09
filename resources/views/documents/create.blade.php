@@ -10,11 +10,15 @@
     $room = $report?->room;
     $building = $room?->building;
     $firstProgress = $assignment->progressUpdates->sortBy('waktu_progres')->first();
+    $isTeknisi = auth()->user()->hasRole('Teknisi');
+    $statusLaporan = $report?->status?->nama_status ?? '-';
 @endphp
 
 <!-- Breadcrumb -->
 <div class="mb-5 flex items-center gap-2 text-xs text-slate-500 font-medium">
-    <a href="{{ route('documents.index') }}" class="hover:text-blue-600 transition-colors">Tugas Saya</a>
+    <a href="{{ route('documents.index') }}" class="hover:text-blue-600 transition-colors">
+        {{ $isTeknisi ? 'Tugas Saya' : 'Dokumentasi Perbaikan' }}
+    </a>
     <span>&rsaquo;</span>
     <a href="{{ route('progress.show', $assignment) }}" class="hover:text-blue-600 transition-colors">{{ $report?->nomor_laporan ?? 'Laporan' }}</a>
     <span>&rsaquo;</span>
@@ -44,13 +48,19 @@
                 <div class="mt-5 p-4 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs flex items-center gap-3">
                     <span class="text-xl">🔒</span>
                     <div>
-                        <p class="font-bold">Laporan telah berstatus Selesai</p>
+                        <p class="font-bold">Laporan berstatus {{ $statusLaporan }}</p>
                         <p class="text-emerald-700 mt-0.5">Dokumentasi hasil perbaikan telah terkunci dan tidak dapat diubah atau dihapus.</p>
                     </div>
                 </div>
-            @endif
-
-            @if (! $canManage && ! $isLocked)
+            @elseif ($isInactiveAssignment)
+                <div class="mt-5 p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs flex items-center gap-3">
+                    <span class="text-xl">⚠️</span>
+                    <div>
+                        <p class="font-bold">Penugasan tidak aktif ({{ ucfirst($assignment->status_penugasan ?? 'nonaktif') }})</p>
+                        <p class="text-amber-700 mt-0.5">Penugasan ini sudah tidak aktif atau telah dialihkan, sehingga dokumentasi hanya dapat dilihat sebagai riwayat.</p>
+                    </div>
+                </div>
+            @elseif (! $canManage)
                 <div class="mt-5 p-4 rounded-xl border border-blue-200 bg-blue-50 text-blue-800 text-xs flex items-center gap-3">
                     <span class="text-xl">ℹ️</span>
                     <div>
@@ -60,21 +70,21 @@
                 </div>
             @endif
 
+            @if ($errors->any())
+                <div class="mt-5 p-4 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs space-y-1">
+                    <p class="font-bold">Terdapat kesalahan pada isian formulir:</p>
+                    <ul class="list-disc list-inside space-y-0.5">
+                        @foreach ($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
+
             <!-- Formulir Unggah Dokumentasi -->
             @if ($canManage)
                 <form action="{{ route('documents.store', $assignment) }}" method="POST" enctype="multipart/form-data" class="mt-6 space-y-6">
                     @csrf
-
-                    @if ($errors->any())
-                        <div class="p-4 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs space-y-1">
-                            <p class="font-bold">Terdapat kesalahan pada isian formulir:</p>
-                            <ul class="list-disc list-inside space-y-0.5">
-                                @foreach ($errors->all() as $error)
-                                    <li>{{ $error }}</li>
-                                @endforeach
-                            </ul>
-                        </div>
-                    @endif
 
                     <!-- Bagian Foto Sebelum & Sesudah Sesuai Mockup 4.5.20 -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -227,7 +237,7 @@
                 <div class="flex items-center justify-between gap-3">
                     <span class="text-slate-500">Prioritas</span>
                     <span class="font-semibold text-slate-800">
-                        {{ $report?->priority?->nama_prioritas ?? 'Sedang' }}
+                        {{ $report?->priority?->nama_prioritas ?? '-' }}
                     </span>
                 </div>
             </div>
@@ -277,27 +287,37 @@
                                         <div class="p-2 bg-white flex items-center justify-between text-[10px] text-slate-500">
                                             <span>{{ $doc->waktu_unggah?->format('d/m H:i') }}</span>
 
-                                            @if ($canManage && ! $isLocked)
+                                            @php
+                                                $canUpdateDoc = auth()->user()->can('update', $doc);
+                                                $canDeleteDoc = auth()->user()->can('delete', $doc);
+                                            @endphp
+                                            @if ($canUpdateDoc || $canDeleteDoc)
                                                 <div class="flex items-center gap-1">
-                                                    <!-- Tombol Ganti -->
-                                                    <button type="button"
-                                                            onclick="bukaModalGanti('{{ route('documents.update', $doc) }}', '{{ $jenis }}')"
-                                                            class="text-blue-600 hover:text-blue-800 font-semibold px-1 py-0.5 rounded hover:bg-blue-50"
-                                                            title="Ganti berkas">
-                                                        Ganti
-                                                    </button>
-                                                    &middot;
-                                                    <!-- Tombol Hapus -->
-                                                    <form action="{{ route('documents.destroy', $doc) }}" method="POST"
-                                                          onsubmit="return confirm('Apakah Anda yakin ingin menghapus foto dokumentasi ini?');"
-                                                          class="inline">
-                                                        @csrf
-                                                        @method('DELETE')
-                                                        <button type="submit" class="text-red-600 hover:text-red-800 font-semibold px-1 py-0.5 rounded hover:bg-red-50"
-                                                                title="Hapus berkas">
-                                                            Hapus
+                                                    @if ($canUpdateDoc)
+                                                        <!-- Tombol Ganti -->
+                                                        <button type="button"
+                                                                onclick="bukaModalGanti('{{ route('documents.update', $doc) }}', '{{ $jenis }}')"
+                                                                class="text-blue-600 hover:text-blue-800 font-semibold px-1 py-0.5 rounded hover:bg-blue-50"
+                                                                title="Ganti berkas">
+                                                            Ganti
                                                         </button>
-                                                    </form>
+                                                    @endif
+                                                    @if ($canUpdateDoc && $canDeleteDoc)
+                                                        <span>&middot;</span>
+                                                    @endif
+                                                    @if ($canDeleteDoc)
+                                                        <!-- Tombol Hapus -->
+                                                        <form action="{{ route('documents.destroy', $doc) }}" method="POST"
+                                                              onsubmit="return confirm('Apakah Anda yakin ingin menghapus foto dokumentasi ini?');"
+                                                              class="inline">
+                                                            @csrf
+                                                            @method('DELETE')
+                                                            <button type="submit" class="text-red-600 hover:text-red-800 font-semibold px-1 py-0.5 rounded hover:bg-red-50"
+                                                                    title="Hapus berkas">
+                                                                Hapus
+                                                            </button>
+                                                        </form>
+                                                    @endif
                                                 </div>
                                             @endif
                                         </div>

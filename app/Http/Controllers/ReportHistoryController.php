@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 
 class ReportHistoryController extends Controller
 {
@@ -24,6 +25,8 @@ class ReportHistoryController extends Controller
      */
     public function index(Request $request): View
     {
+        $this->validateFilters($request);
+
         $user = Auth::user();
         $tab = $request->input('tab', 'laporan');
 
@@ -325,6 +328,29 @@ class ReportHistoryController extends Controller
             'laporan' => $laporan,
             'total' => $laporan->count(),
         ];
+    }
+
+    /**
+     * Validasi parameter filter sebelum query dijalankan.
+     */
+    private function validateFilters(Request $request): void
+    {
+        $request->validate([
+            'tab' => ['nullable', 'in:laporan,perangkat'],
+            'gedung' => ['nullable', 'integer', 'exists:buildings,id_gedung'],
+            'kategori' => ['nullable', 'integer', 'exists:infrastructure_categories,id_kategori'],
+            'status' => ['nullable', 'integer', 'exists:report_statuses,id_status'],
+            'periode_mulai' => ['nullable', 'date'],
+            'periode_selesai' => ['nullable', 'date'],
+            'cari' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        if ($request->filled('periode_mulai') && $request->filled('periode_selesai')
+            && $request->date('periode_selesai')->lt($request->date('periode_mulai'))) {
+            throw ValidationException::withMessages([
+                'periode_selesai' => 'Tanggal akhir tidak boleh lebih awal dari tanggal mulai.',
+            ]);
+        }
     }
 
     /**

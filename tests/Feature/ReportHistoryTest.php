@@ -177,6 +177,66 @@ class ReportHistoryTest extends TestCase
         $response->assertDontSee('/riwayat-penanganan/' . $reportB->id_laporan);
     }
 
+    public function test_detail_device_history_card_only_shows_accessible_reports_for_teknisi(): void
+    {
+        $teknisis = User::query()
+            ->whereHas('role', fn ($query) => $query->where('nama_peran', 'Teknisi'))
+            ->get();
+        $this->assertGreaterThanOrEqual(2, $teknisis->count());
+
+        $teknisiA = $teknisis[0];
+        $teknisiB = $teknisis[1];
+        $admin = $this->userByRole('Admin');
+        $pelapor = $this->userByRole('Pelapor');
+        $device = Device::firstOrFail();
+        $status = \App\Models\ReportStatus::firstOrFail();
+        $urgensi = \App\Models\UrgencyLevel::firstOrFail();
+
+        $reportA = Report::create([
+            'id_pelapor' => $pelapor->id_pengguna,
+            'id_perangkat' => $device->id_perangkat,
+            'id_ruangan' => $device->id_ruangan,
+            'id_status' => $status->id_status,
+            'id_urgensi' => $urgensi->id_urgensi,
+            'deskripsi_kerusakan' => 'Kerusakan unik Teknisi A',
+            'waktu_laporan' => now()->subDays(2),
+        ]);
+        \App\Models\Assignment::create([
+            'id_laporan' => $reportA->id_laporan,
+            'id_teknisi' => $teknisiA->id_pengguna,
+            'id_admin_penugas' => $admin->id_pengguna,
+            'waktu_penugasan' => now()->subDays(2),
+            'status_penugasan' => 'aktif',
+        ]);
+
+        $reportB = Report::create([
+            'id_pelapor' => $pelapor->id_pengguna,
+            'id_perangkat' => $device->id_perangkat,
+            'id_ruangan' => $device->id_ruangan,
+            'id_status' => $status->id_status,
+            'id_urgensi' => $urgensi->id_urgensi,
+            'deskripsi_kerusakan' => 'Kerusakan unik Teknisi B',
+            'waktu_laporan' => now()->subDay(),
+        ]);
+        \App\Models\Assignment::create([
+            'id_laporan' => $reportB->id_laporan,
+            'id_teknisi' => $teknisiB->id_pengguna,
+            'id_admin_penugas' => $admin->id_pengguna,
+            'waktu_penugasan' => now()->subDay(),
+            'status_penugasan' => 'aktif',
+        ]);
+
+        $responseTeknisi = $this->actingAs($teknisiA)->get('/riwayat-penanganan/' . $reportA->id_laporan);
+        $responseTeknisi->assertOk();
+        $responseTeknisi->assertSee($reportA->nomor_laporan);
+        $responseTeknisi->assertDontSee($reportB->nomor_laporan);
+
+        $responseAdmin = $this->actingAs($admin)->get('/riwayat-penanganan/' . $reportA->id_laporan);
+        $responseAdmin->assertOk();
+        $responseAdmin->assertSee($reportA->nomor_laporan);
+        $responseAdmin->assertSee($reportB->nomor_laporan);
+    }
+
     public function test_filter_by_search_query(): void
     {
         $admin = $this->userByRole('Admin');

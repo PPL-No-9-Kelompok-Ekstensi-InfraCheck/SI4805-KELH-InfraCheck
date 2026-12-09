@@ -62,7 +62,7 @@ class ReportHistoryController extends Controller
         $ringkasan = $this->buildRingkasan($report);
 
         // Riwayat laporan perangkat yang sama (12 bulan terakhir)
-        $riwayatPerangkat = $this->riwayatPerangkat($report);
+        $riwayatPerangkat = $this->riwayatPerangkat($report, $user);
 
         return view('histories.show', compact('report', 'ringkasan', 'riwayatPerangkat'));
     }
@@ -303,17 +303,21 @@ class ReportHistoryController extends Controller
     }
 
     /**
-     * Mengambil riwayat laporan perangkat yang sama (12 bulan terakhir).
+     * Mengambil riwayat laporan perangkat yang sama (12 bulan terakhir) sesuai hak akses pengguna.
      */
-    private function riwayatPerangkat(Report $report): array
+    private function riwayatPerangkat(Report $report, $user): array
     {
         if (! $report->id_perangkat) {
             return ['laporan' => collect(), 'total' => 0];
         }
 
-        $laporan = Report::with('status')
+        $query = Report::with('status')
             ->where('id_perangkat', $report->id_perangkat)
-            ->where('waktu_laporan', '>=', now()->subMonths(12))
+            ->where('waktu_laporan', '>=', now()->subMonths(12));
+
+        $this->applyRoleScope($query, $user);
+
+        $laporan = $query
             ->orderByDesc('waktu_laporan')
             ->get();
 

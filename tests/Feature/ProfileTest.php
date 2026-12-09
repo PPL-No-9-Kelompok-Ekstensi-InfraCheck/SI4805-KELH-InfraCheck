@@ -297,4 +297,117 @@ class ProfileTest extends TestCase
         $this->assertSame($otherName, $other->refresh()->nama);
     }
 
+    public function test_password_change_requires_correct_current_password(): void
+    {
+        $user = $this->account();
+        $originalHash = $user->kata_sandi_hash;
+
+        $this->actingAs($user)
+            ->put('/profil/password', $this->passwordPayload([
+                'current_password' => 'password-salah',
+            ]))
+            ->assertSessionHasErrors('current_password');
+
+        $this->assertSame($originalHash, $user->refresh()->kata_sandi_hash);
+    }
+
+    public function test_user_can_change_password(): void
+    {
+        $user = $this->account();
+        $originalHash = $user->kata_sandi_hash;
+
+        $response = $this->actingAs($user)
+            ->put('/profil/password', $this->passwordPayload());
+
+        $response->assertRedirect(route('profile.index'));
+        $response->assertSessionHas('status', 'Password berhasil diubah.');
+
+        $user->refresh();
+
+        $this->assertNotSame($originalHash, $user->kata_sandi_hash);
+        $this->assertTrue(Hash::check('passwordbaru123', $user->kata_sandi_hash));
+        $this->assertFalse(Hash::check('password', $user->kata_sandi_hash));
+    }
+
+    public function test_new_password_must_be_confirmed(): void
+    {
+        $user = $this->account();
+
+        $this->actingAs($user)
+            ->put('/profil/password', $this->passwordPayload([
+                'password_confirmation' => 'berbeda123',
+            ]))
+            ->assertSessionHasErrors('password');
+    }
+
+    public function test_new_password_must_be_at_least_eight_characters(): void
+    {
+        $user = $this->account();
+
+        $this->actingAs($user)
+            ->put('/profil/password', $this->passwordPayload([
+                'password' => 'pendek',
+                'password_confirmation' => 'pendek',
+            ]))
+            ->assertSessionHasErrors('password');
+    }
+
+    public function test_new_password_must_differ_from_current_password(): void
+    {
+        $user = $this->account();
+
+        $this->actingAs($user)
+            ->put('/profil/password', $this->passwordPayload([
+                'password' => 'password',
+                'password_confirmation' => 'password',
+            ]))
+            ->assertSessionHasErrors('password');
+    }
+
+    public function test_dashboard_links_to_profile_page(): void
+    {
+        $user = $this->account('admin@infracheck.ac.id');
+
+        $this->actingAs($user)
+            ->get('/dashboard')
+            ->assertOk()
+            ->assertSee(route('profile.index'), false)
+            ->assertSee('Profil Saya');
+    }
+
+    public function test_profile_page_links_back_to_dashboard(): void
+    {
+        $user = $this->account();
+
+        $this->actingAs($user)
+            ->get('/profil')
+            ->assertOk()
+            ->assertSee(route('dashboard'), false);
+    }
+
+    public function test_password_fields_have_independent_visibility_toggles(): void
+    {
+        $user = $this->account();
+
+        $response = $this->actingAs($user)->get('/profil');
+
+        $response->assertOk();
+
+        $labels = [
+            'current_password' => 'Tampilkan password lama',
+            'password' => 'Tampilkan password baru',
+            'password_confirmation' => 'Tampilkan konfirmasi password baru',
+        ];
+
+        foreach ($labels as $field => $label) {
+            $response->assertSee('data-password-toggle="'.$field.'"', false);
+            $response->assertSee('aria-label="'.$label.'"', false);
+        }
+
+        $content = $response->getContent();
+
+        $this->assertSame(3, substr_count($content, 'data-password-toggle="'));
+        $this->assertSame(3, substr_count($content, 'type="button"'));
+        $this->assertSame(3, substr_count($content, 'aria-pressed="false"'));
+    }
 }

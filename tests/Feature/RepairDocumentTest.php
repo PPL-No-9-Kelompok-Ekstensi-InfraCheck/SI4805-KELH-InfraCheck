@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Assignment;
 use App\Models\Device;
+use App\Models\Permission;
 use App\Models\RepairDocument;
 use App\Models\RepairProgress;
 use App\Models\Report;
@@ -360,7 +361,235 @@ class RepairDocumentTest extends TestCase
         $response->assertSessionHasErrors('foto_sebelum.0');
     }
 
+    public function test_admin_and_pimpinan_cannot_upload_replace_or_delete_documents(): void
+    {
+        $teknisi = $this->teknisi();
+        $assignment = $this->assignmentFor($teknisi);
+        $document = $this->createSampleDocument($assignment);
+
+        foreach ([$this->admin(), $this->pimpinan()] as $aktor) {
+            $this->actingAs($aktor)
+                ->post(route('documents.store', $assignment), [
+                    'foto_sebelum' => [UploadedFile::fake()->image('sebelum.jpg')],
+                ])
+                ->assertForbidden();
+
+            $this->actingAs($aktor)
+                ->put(route('documents.update', $document), [
+                    'berkas' => UploadedFile::fake()->image('ganti.jpg'),
+                ])
+                ->assertForbidden();
+
+            $this->actingAs($aktor)
+                ->delete(route('documents.destroy', $document))
+                ->assertForbidden();
+        }
+    }
+
+    public function test_other_pelapor_cannot_view_other_reporters_document_page(): void
+    {
+        $teknisi = $this->teknisi();
+        $assignment = $this->assignmentFor($teknisi);
+        $pelaporLain = $this->makeUser('Pelapor', 'pelapor-lain@infracheck.ac.id');
+
+        $this->actingAs($pelaporLain)
+            ->get(route('documents.create', $assignment))
+            ->assertForbidden();
+
+        $this->actingAs($pelaporLain)
+            ->get(route('documents.index'))
+            ->assertOk()
+            ->assertDontSee($assignment->report->nomor_laporan);
+    }
+
+    public function test_reassigned_assignment_allows_view_but_blocks_mutations(): void
+    {
+        $teknisi = $this->teknisi();
+        $assignment = $this->assignmentFor($teknisi);
+        $document = $this->createSampleDocument($assignment);
+
+        $assignment->update(['status_penugasan' => 'dialihkan']);
+
+        // Teknisi lama tetap boleh melihat riwayat dokumentasi
+        $this->actingAs($teknisi)
+            ->get(route('documents.create', $assignment))
+            ->assertOk()
+            ->assertSee('Penugasan tidak aktif');
+
+        // Mutasi dilarang pada penugasan yang telah dialihkan
+        $this->actingAs($teknisi)
+            ->post(route('documents.store', $assignment), [
+                'foto_sebelum' => [UploadedFile::fake()->image('baru.jpg')],
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($teknisi)
+            ->put(route('documents.update', $document), [
+                'berkas' => UploadedFile::fake()->image('ganti.jpg'),
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($teknisi)
+            ->delete(route('documents.destroy', $document))
+            ->assertForbidden();
+    }
+
+    public function test_rejected_and_cancelled_reports_lock_documentation_mutations(): void
+    {
+        $teknisi = $this->teknisi();
+        $assignment = $this->assignmentFor($teknisi);
+        $document = $this->createSampleDocument($assignment);
+
+        foreach (['Ditolak', 'Dibatalkan'] as $namaStatus) {
+            $status = ReportStatus::firstOrCreate(['nama_status' => $namaStatus]);
+            $assignment->report->update(['id_status' => $status->id_status]);
+
+            $this->actingAs($teknisi)
+                ->post(route('documents.store', $assignment), [
+                    'foto_sebelum' => [UploadedFile::fake()->image('baru.jpg')],
+                ])
+                ->assertForbidden();
+
+            $this->actingAs($teknisi)
+                ->put(route('documents.update', $document), [
+                    'berkas' => UploadedFile::fake()->image('ganti.jpg'),
+                ])
+                ->assertForbidden();
+
+            $this->actingAs($teknisi)
+                ->delete(route('documents.destroy', $document))
+                ->assertForbidden();
+        }
+    }
+
+    public function test_revoking_repair_documents_permissions_enforces_granular_access(): void
+    {
+        $teknisi = $this->teknisi();
+        $assignment = $this->assignmentFor($teknisi);
+        $document = $this->createSampleDocument($assignment);
+
+        // Cabut hanya repair-documents.delete dari role Teknisi
+        $deletePermission = Permission::where('kode', 'repair-documents.delete')->firstOrFail();
+        $teknisi->role->permissions()->detach($deletePermission->id_hak_akses);
+        $teknisi->unsetRelation('role');
+
+        $this->actingAs($teknisi)
+            ->delete(route('documents.destroy', $document))
+            ->assertForbidden();
+
+        // Update tetap diizinkan selama repair-documents.update masih aktif
+        $this->actingAs($teknisi)
+            ->put(route('documents.update', $document), [
+                'berkas' => UploadedFile::fake()->image('pengganti.jpg'),
+            ])
+            ->assertRedirect(route('documents.create', $assignment));
+
+        // Cabut repair-documents.view -> index dan create ditolak 403
+        $viewPermission = Permission::where('kode', 'repair-documents.view')->firstOrFail();
+        $teknisi->role->permissions()->detach($viewPermission->id_hak_akses);
+        $teknisi->unsetRelation('role');
+
+        $this->actingAs($teknisi)->get(route('documents.index'))->assertForbidden();
+        $this->actingAs($teknisi)->get(route('documents.create', $assignment))->assertForbidden();
+    }
+
+    public function test_teknisi_can_upload_selama_and_multiple_files_per_type(): void
+    {
+        $teknisi = $this->teknisi();
+        $assignment = $this->assignmentFor($teknisi);
+
+        $response = $this->actingAs($teknisi)->post(route('documents.store', $assignment), [
+            'tandai_selesai' => 0,
+            'tindakan' => 'Pembersihan menyeluruh dan penggantian konektor.',
+            'foto_sebelum' => [
+                UploadedFile::fake()->image('sebelum_1.jpg'),
+                UploadedFile::fake()->image('sebelum_2.png'),
+            ],
+            'foto_selama' => [
+                UploadedFile::fake()->image('selama_1.jpg'),
+            ],
+            'foto_sesudah' => [
+                UploadedFile::fake()->image('sesudah_1.jpg'),
+                UploadedFile::fake()->image('sesudah_2.png'),
+            ],
+        ]);
+
+        $response->assertRedirect(route('documents.create', $assignment));
+
+        $docs = RepairDocument::whereHas('progress', fn ($q) => $q->where('id_penugasan', $assignment->id_penugasan))->get();
+        $this->assertSame(2, $docs->where('jenis_dokumentasi', 'Sebelum')->count());
+        $this->assertSame(1, $docs->where('jenis_dokumentasi', 'Selama')->count());
+        $this->assertSame(2, $docs->where('jenis_dokumentasi', 'Sesudah')->count());
+
+        foreach ($docs as $doc) {
+            Storage::disk(RepairDocument::DISK)->assertExists($doc->lokasi_berkas);
+        }
+    }
+
+    public function test_draft_preserves_device_condition_and_allows_marking_completed_without_reuploading_photos(): void
+    {
+        $teknisi = $this->teknisi();
+        $assignment = $this->assignmentFor($teknisi);
+
+        $assignment->report->device->update(['kondisi' => 'Rusak Berat']);
+        $ditugaskanStatus = ReportStatus::where('nama_status', 'Ditugaskan')->value('id_status');
+        $assignment->report->update(['id_status' => $ditugaskanStatus]);
+
+        // Langkah 1: Simpan draf berisi foto Sebelum & Sesudah (kondisi perangkat tidak boleh berubah saat draf)
+        $this->actingAs($teknisi)->post(route('documents.store', $assignment), [
+            'tandai_selesai' => 0,
+            'kondisi_perangkat' => 'Baik',
+            'foto_sebelum' => [UploadedFile::fake()->image('sebelum.jpg')],
+            'foto_sesudah' => [UploadedFile::fake()->image('sesudah.jpg')],
+        ])->assertRedirect(route('documents.create', $assignment));
+
+        $this->assertSame('Rusak Berat', $assignment->report->device->refresh()->kondisi->value);
+
+        // Langkah 2: Tandai selesai tanpa upload foto baru lagi karena Sebelum & Sesudah sudah tersimpan
+        $this->actingAs($teknisi)->post(route('documents.store', $assignment), [
+            'tandai_selesai' => 1,
+            'tindakan' => 'Perbaikan selesai dan perangkat lolos uji fungsi.',
+            'suku_cadang' => 'Kabel daya (1 unit)',
+            'kondisi_perangkat' => 'Baik',
+        ])->assertRedirect(route('documents.create', $assignment))
+            ->assertSessionHasNoErrors();
+
+        $assignment->report->refresh();
+        $this->assertSame('Menunggu Validasi', $assignment->report->status->nama_status);
+        $this->assertSame('Baik', $assignment->report->device->refresh()->kondisi->value);
+        $this->assertSame(100, $assignment->refresh()->latestProgress->persentase);
+    }
+
+    public function test_repair_document_model_helpers_handle_empty_path_safely(): void
+    {
+        $docKosong = new RepairDocument(['lokasi_berkas' => null]);
+        $this->assertSame('', $docKosong->ambilLokasiBerkas());
+        $this->assertSame('', $docKosong->url);
+
+        $docNormal = new RepairDocument(['lokasi_berkas' => 'repair-documents/contoh.jpg']);
+        $this->assertSame('repair-documents/contoh.jpg', $docNormal->ambilLokasiBerkas());
+        $this->assertStringContainsString('storage/repair-documents/contoh.jpg', $docNormal->url);
+    }
+
     // ==================== HELPER METHODS ====================
+
+    private function createSampleDocument(Assignment $assignment, string $jenis = 'Sebelum'): RepairDocument
+    {
+        $progress = $assignment->progressUpdates()->create([
+            'persentase' => 50,
+            'catatan_progres' => 'Progres awal pengujian.',
+            'waktu_progres' => now(),
+        ]);
+
+        $path = UploadedFile::fake()->image('contoh.jpg')->store('repair-documents', RepairDocument::DISK);
+
+        return RepairDocument::create([
+            'id_progres' => $progress->id_progres,
+            'lokasi_berkas' => $path,
+            'jenis_dokumentasi' => $jenis,
+            'waktu_unggah' => now(),
+        ]);
+    }
 
     private function teknisi(): User
     {

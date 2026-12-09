@@ -17,10 +17,22 @@ class RepairDocument extends Model
         'Sesudah' => 'foto_sesudah',
     ];
 
+    /**
+     * Status laporan yang mengunci mutasi dokumentasi perbaikan.
+     *
+     * @var list<string>
+     */
+    public const STATUS_TERKUNCI = [
+        'Selesai',
+        'Ditolak',
+        'Dibatalkan',
+    ];
+
     /** Disk penyimpanan berkas dokumentasi (storage/app/public). */
     public const DISK = 'public';
 
     protected $table = 'repair_documents';
+
     protected $primaryKey = 'id_dokumentasi';
 
     protected $fillable = [
@@ -43,22 +55,36 @@ class RepairDocument extends Model
     }
 
     /**
-     * URL publik untuk menampilkan foto dokumentasi.
+     * Mengambil lokasi berkas dokumentasi sesuai rancangan Class Diagram 4.4.5.
+     */
+    public function ambilLokasiBerkas(): string
+    {
+        return (string) ($this->lokasi_berkas ?? '');
+    }
+
+    /**
+     * URL publik untuk menampilkan foto dokumentasi secara aman terhadap nilai null.
      */
     public function getUrlAttribute(): string
     {
-        if (str_starts_with($this->lokasi_berkas, 'http://') || str_starts_with($this->lokasi_berkas, 'https://')) {
-            return $this->lokasi_berkas;
+        $lokasi = $this->ambilLokasiBerkas();
+
+        if ($lokasi === '') {
+            return '';
         }
 
-        if (str_starts_with($this->lokasi_berkas, 'storage/')) {
-            return asset($this->lokasi_berkas);
+        if (str_starts_with($lokasi, 'http://') || str_starts_with($lokasi, 'https://')) {
+            return $lokasi;
         }
 
-        if (str_starts_with($this->lokasi_berkas, 'public/')) {
-            return asset(substr($this->lokasi_berkas, 7));
+        if (str_starts_with($lokasi, 'storage/')) {
+            return asset($lokasi);
         }
 
-        return asset('storage/' . ltrim($this->lokasi_berkas, '/'));
+        if (str_starts_with($lokasi, 'public/')) {
+            return asset(substr($lokasi, 7));
+        }
+
+        return asset('storage/' . ltrim($lokasi, '/'));
     }
 }

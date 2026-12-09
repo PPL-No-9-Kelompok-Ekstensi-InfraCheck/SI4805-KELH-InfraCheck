@@ -571,6 +571,173 @@ class RepairDocumentTest extends TestCase
         $this->assertStringContainsString('storage/repair-documents/contoh.jpg', $docNormal->url);
     }
 
+    public function test_inactive_teknisi_is_blocked_from_all_document_routes(): void
+    {
+        $teknisi = $this->teknisi();
+        $assignment = $this->assignmentFor($teknisi);
+        $document = $this->createSampleDocument($assignment);
+
+        $teknisi->update(['akun_aktif' => false]);
+
+        $this->actingAs($teknisi)->get(route('documents.index'))->assertForbidden();
+        $this->actingAs($teknisi)->get(route('documents.create', $assignment))->assertForbidden();
+        $this->actingAs($teknisi)->post(route('documents.store', $assignment), [
+            'foto_sebelum' => [UploadedFile::fake()->image('sebelum.jpg')],
+        ])->assertForbidden();
+        $this->actingAs($teknisi)->put(route('documents.update', $document), [
+            'berkas' => UploadedFile::fake()->image('ganti.jpg'),
+        ])->assertForbidden();
+        $this->actingAs($teknisi)->delete(route('documents.destroy', $document))->assertForbidden();
+    }
+
+    public function test_invalid_replacement_file_preserves_existing_document_file(): void
+    {
+        $teknisi = $this->teknisi();
+        $assignment = $this->assignmentFor($teknisi);
+        $document = $this->createSampleDocument($assignment);
+        $pathLama = $document->lokasi_berkas;
+
+        // Coba ganti dengan PDF -> harus ditolak dan berkas lama tetap aman
+        $this->actingAs($teknisi)
+            ->put(route('documents.update', $document), [
+                'berkas' => UploadedFile::fake()->create('bukan_gambar.pdf', 100, 'application/pdf'),
+            ])
+            ->assertSessionHasErrors('berkas');
+
+        // Coba ganti dengan gambar > 2 MB -> harus ditolak dan berkas lama tetap aman
+        $this->actingAs($teknisi)
+            ->put(route('documents.update', $document), [
+                'berkas' => UploadedFile::fake()->create('terlalu_besar.jpg', 2500, 'image/jpeg'),
+            ])
+            ->assertSessionHasErrors('berkas');
+
+        $document->refresh();
+        $this->assertSame($pathLama, $document->lokasi_berkas);
+        Storage::disk(RepairDocument::DISK)->assertExists($pathLama);
+    }
+
+    public function test_uploaded_documents_appear_on_progress_detail_and_pelapor_tanggapan_pages(): void
+    {
+        $teknisi = $this->teknisi();
+        $assignment = $this->assignmentFor($teknisi);
+        $pelapor = $assignment->report->reporter;
+
+        $docSebelum = $this->createSampleDocument($assignment, 'Sebelum');
+        $docSesudah = $this->createSampleDocument($assignment, 'Sesudah');
+
+        // 1. Halaman detail progres menampilkan tombol shortcut dan thumbnail kedua foto
+        $this->actingAs($teknisi)
+            ->get(route('progress.show', $assignment))
+            ->assertOk()
+            ->assertSee('Dokumentasi Hasil')
+            ->assertSee($docSebelum->url, false)
+            ->assertSee($docSesudah->url, false);
+
+        // 2. Setelah laporan Selesai, halaman tanggapan pelapor menampilkan foto Sebelum & Sesudah
+        $statusSelesai = ReportStatus::firstOrCreate(['nama_status' => 'Selesai']);
+        $assignment->report->update(['id_status' => $statusSelesai->id_status]);
+
+        $this->actingAs($pelapor)
+            ->get(route('reports.comments.create', $assignment->report))
+            ->assertOk()
+            ->assertSee($docSebelum->url, false)
+            ->assertSee($docSesudah->url, false);
+
+        // 3. Jika izin repair-documents.view dicabut, shortcut Dokumentasi Hasil tidak tampil di progress.show
+        $viewPermission = Permission::where('kode', 'repair-documents.view')->firstOrFail();
+        $teknisi->role->permissions()->detach($viewPermission->id_hak_akses);
+        $teknisi->unsetRelation('role');
+
+        $this->actingAs($teknisi)
+            ->get(route('progress.show', $assignment))
+            ->assertOk()
+            ->assertDontSee('Dokumentasi Hasil');
+    }
+
+    public function test_documents_index_supports_search_completeness_filter_and_pagination(): void
+    {
+        $teknisi = $this->teknisi();
+        $admin = $this->admin();
+        $pelapor = $this->pelapor();
+        $device = Device::firstOrFail();
+        $status = ReportStatus::where('nama_status', 'Ditugaskan')->firstOrFail();
+        $urgensi = UrgencyLevel::firstOrFail();
+
+        // Buat 1 penugasan lengkap (Sebelum & Sesudah) dan 15 penugasan belum lengkap agar melampaui batas 15/halaman
+        $laporanLengkap = Report::create([
+            'id_pelapor' => $pelapor->id_pengguna,
+            'id_perangkat' => $device->id_perangkat,
+            'id_ruangan' => $device->id_ruangan,
+            'id_status' => $status->id_status,
+            'id_urgensi' => $urgensi->id_urgensi,
+            'deskripsi_kerusakan' => 'Laporan uji dokumentasi lengkap.',
+            'waktu_laporan' => now(),
+        ]);
+
+        $tugasLengkap = Assignment::create([
+            'id_laporan' => $laporanLengkap->id_laporan,
+            'id_teknisi' => $teknisi->id_pengguna,
+            'id_admin_penugas' => $admin->id_pengguna,
+            'waktu_penugasan' => now()->addMinute(),
+            'status_penugasan' => 'aktif',
+        ]);
+
+        $this->createSampleDocument($tugasLengkap, 'Sebelum');
+        $this->createSampleDocument($tugasLengkap, 'Sesudah');
+
+        $tugasBelumLengkap = null;
+        for ($i = 1; $i <= 15; $i++) {
+            $laporan = Report::create([
+                'id_pelapor' => $pelapor->id_pengguna,
+                'id_perangkat' => $device->id_perangkat,
+                'id_ruangan' => $device->id_ruangan,
+                'id_status' => $status->id_status,
+                'id_urgensi' => $urgensi->id_urgensi,
+                'deskripsi_kerusakan' => 'Laporan uji pagination ke-'.$i,
+                'waktu_laporan' => now()->subMinutes($i),
+            ]);
+
+            $tugas = Assignment::create([
+                'id_laporan' => $laporan->id_laporan,
+                'id_teknisi' => $teknisi->id_pengguna,
+                'id_admin_penugas' => $admin->id_pengguna,
+                'waktu_penugasan' => now()->subMinutes($i),
+                'status_penugasan' => 'aktif',
+            ]);
+
+            if ($i === 1) {
+                $tugasBelumLengkap = $tugas;
+            }
+        }
+
+        // Filter lengkap hanya menampilkan penugasan yang punya Sebelum & Sesudah
+        $this->actingAs($teknisi)
+            ->get(route('documents.index', ['kelengkapan' => 'lengkap']))
+            ->assertOk()
+            ->assertSee($laporanLengkap->nomor_laporan)
+            ->assertDontSee($tugasBelumLengkap->report->nomor_laporan);
+
+        // Filter belum_lengkap mengecualikan penugasan yang sudah lengkap
+        $this->actingAs($teknisi)
+            ->get(route('documents.index', ['kelengkapan' => 'belum_lengkap']))
+            ->assertOk()
+            ->assertDontSee($laporanLengkap->nomor_laporan)
+            ->assertSee($tugasBelumLengkap->report->nomor_laporan);
+
+        // Pencarian nomor laporan menemukan laporan spesifik
+        $this->actingAs($teknisi)
+            ->get(route('documents.index', ['q' => $laporanLengkap->nomor_laporan]))
+            ->assertOk()
+            ->assertSee($laporanLengkap->nomor_laporan)
+            ->assertDontSee($tugasBelumLengkap->report->nomor_laporan);
+
+        // Pagination: halaman 2 dapat diakses dan tetap mengembalikan data penugasan
+        $this->actingAs($teknisi)
+            ->get(route('documents.index', ['page' => 2]))
+            ->assertOk()
+            ->assertDontSee($laporanLengkap->nomor_laporan);
+    }
+
     // ==================== HELPER METHODS ====================
 
     private function createSampleDocument(Assignment $assignment, string $jenis = 'Sebelum'): RepairDocument

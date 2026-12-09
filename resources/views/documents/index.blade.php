@@ -58,11 +58,21 @@
                         @foreach ($assignments as $assignment)
                             @php
                                 $report = $assignment->report;
-                                $docsCount = $assignment->progressUpdates->flatMap->documents->count();
+                                $allDocs = $assignment->progressUpdates->flatMap->documents;
+                                $docsCount = $allDocs->count();
+                                $hasSebelum = $allDocs->contains('jenis_dokumentasi', 'Sebelum');
+                                $hasSesudah = $allDocs->contains('jenis_dokumentasi', 'Sesudah');
+                                $isAktif = strtolower((string) $assignment->status_penugasan) === 'aktif';
+                                $canUploadRow = auth()->user()->can('upload', [\App\Models\RepairDocument::class, $assignment]);
                             @endphp
                             <tr class="hover:bg-slate-50/80 transition-colors">
                                 <td class="px-6 py-4 font-semibold text-slate-900 whitespace-nowrap">
-                                    {{ $report?->nomor_laporan ?? '-' }}
+                                    <div>{{ $report?->nomor_laporan ?? '-' }}</div>
+                                    @unless ($isAktif)
+                                        <span class="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 capitalize">
+                                            {{ $assignment->status_penugasan ?? 'nonaktif' }}
+                                        </span>
+                                    @endunless
                                 </td>
                                 <td class="px-4 py-4 whitespace-nowrap">
                                     <div class="font-medium text-slate-800">{{ $report?->device?->nama_perangkat ?? '-' }}</div>
@@ -82,17 +92,25 @@
                                 </td>
                                 <td class="px-4 py-4 whitespace-nowrap">
                                     @if ($docsCount > 0)
-                                        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                            📷 {{ $docsCount }} berkas
-                                        </span>
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                📷 {{ $docsCount }} berkas
+                                            </span>
+                                            <span class="px-2 py-0.5 rounded text-[10px] font-semibold {{ $hasSebelum ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-slate-100 text-slate-400' }}">
+                                                {{ $hasSebelum ? '✓' : '–' }} Sebelum
+                                            </span>
+                                            <span class="px-2 py-0.5 rounded text-[10px] font-semibold {{ $hasSesudah ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-400' }}">
+                                                {{ $hasSesudah ? '✓' : '–' }} Sesudah
+                                            </span>
+                                        </div>
                                     @else
                                         <span class="text-slate-400 text-xs italic">Belum ada foto</span>
                                     @endif
                                 </td>
                                 <td class="px-6 py-4 whitespace-nowrap text-right">
                                     <a href="{{ route('documents.create', $assignment) }}"
-                                       class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors shadow-sm">
-                                        {{ $isTeknisi ? 'Kelola Dokumentasi' : 'Lihat Dokumentasi' }} &rarr;
+                                       class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg {{ $canUploadRow ? 'bg-blue-600 hover:bg-blue-700 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700' }} font-semibold transition-colors shadow-sm">
+                                        {{ $canUploadRow ? 'Kelola Dokumentasi' : 'Lihat Dokumentasi' }} &rarr;
                                     </a>
                                 </td>
                             </tr>

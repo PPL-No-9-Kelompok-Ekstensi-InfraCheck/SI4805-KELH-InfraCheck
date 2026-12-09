@@ -166,15 +166,20 @@ class ReportController extends Controller
 
     /**
      * Memeriksa apakah perangkat masih memiliki laporan aktif (deteksi laporan ganda).
-     * Dipanggil lewat AJAX dari formulir.
+     * Dipanggil lewat AJAX dari formulir buat maupun edit laporan.
      */
     public function check(Request $request)
     {
         $request->validate([
             'id_perangkat' => ['required', 'integer', 'exists:devices,id_perangkat'],
+            'kecualikan_laporan' => ['nullable', 'integer'],
         ]);
 
-        $laporanAktif = $this->cariLaporanAktif((int) $request->input('id_perangkat'));
+        $kecualikanId = $request->filled('kecualikan_laporan')
+            ? (int) $request->input('kecualikan_laporan')
+            : null;
+
+        $laporanAktif = $this->cariLaporanAktif((int) $request->input('id_perangkat'), $kecualikanId);
 
         if (!$laporanAktif) {
             return response()->json(['duplikat' => false]);
@@ -273,10 +278,13 @@ class ReportController extends Controller
     /**
      * Mencari laporan aktif (belum selesai) pada sebuah perangkat.
      */
-    private function cariLaporanAktif(int $idPerangkat): ?Report
+    private function cariLaporanAktif(int $idPerangkat, ?int $kecualikanIdLaporan = null): ?Report
     {
         return Report::with('status')
             ->where('id_perangkat', $idPerangkat)
+            ->when($kecualikanIdLaporan !== null, function ($query) use ($kecualikanIdLaporan) {
+                $query->where('id_laporan', '!=', $kecualikanIdLaporan);
+            })
             ->whereHas('status', function ($query) {
                 $query->whereIn('nama_status', self::STATUS_AKTIF);
             })

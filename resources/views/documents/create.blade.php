@@ -10,7 +10,10 @@
     $room = $report?->room;
     $building = $room?->building;
     $firstProgress = $assignment->progressUpdates->sortBy('waktu_progres')->first();
-    $isTeknisi = auth()->user()->hasRole('Teknisi');
+    $currentUser = auth()->user();
+    $isTeknisi = $currentUser->hasRole('Teknisi');
+    $isOwnerTeknisi = $isTeknisi && $assignment->id_teknisi === $currentUser->id_pengguna;
+    $canViewProgress = $currentUser->hasPermission('progress.view');
     $statusLaporan = $report?->status?->nama_status ?? '-';
 @endphp
 
@@ -20,7 +23,11 @@
         {{ $isTeknisi ? 'Tugas Saya' : 'Dokumentasi Perbaikan' }}
     </a>
     <span>&rsaquo;</span>
-    <a href="{{ route('progress.show', $assignment) }}" class="hover:text-blue-600 transition-colors">{{ $report?->nomor_laporan ?? 'Laporan' }}</a>
+    @if ($canViewProgress)
+        <a href="{{ route('progress.show', $assignment) }}" class="hover:text-blue-600 transition-colors">{{ $report?->nomor_laporan ?? 'Laporan' }}</a>
+    @else
+        <span>{{ $report?->nomor_laporan ?? 'Laporan' }}</span>
+    @endif
     <span>&rsaquo;</span>
     <span class="text-slate-800 font-semibold">Dokumentasi</span>
 </div>
@@ -58,6 +65,14 @@
                     <div>
                         <p class="font-bold">Penugasan tidak aktif ({{ ucfirst($assignment->status_penugasan ?? 'nonaktif') }})</p>
                         <p class="text-amber-700 mt-0.5">Penugasan ini sudah tidak aktif atau telah dialihkan, sehingga dokumentasi hanya dapat dilihat sebagai riwayat.</p>
+                    </div>
+                </div>
+            @elseif (! $canManage && $isOwnerTeknisi)
+                <div class="mt-5 p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs flex items-center gap-3">
+                    <span class="text-xl">ℹ️</span>
+                    <div>
+                        <p class="font-bold">Unggah Dokumentasi Baru Dinonaktifkan</p>
+                        <p class="text-amber-700 mt-0.5">Hak akses mengunggah dokumentasi baru tidak aktif untuk akun Anda. Anda tetap dapat meninjau atau mengelola berkas tersimpan sesuai hak akses yang diberikan.</p>
                     </div>
                 </div>
             @elseif (! $canManage)
@@ -185,7 +200,7 @@
                         <!-- Kondisi Perangkat Setelah Perbaikan -->
                         <div class="space-y-1.5">
                             <label for="kondisi_perangkat" class="block text-xs font-semibold text-slate-800">
-                                Kondisi perangkat setelah perbaikan
+                                Kondisi perangkat setelah perbaikan <span class="text-slate-400 font-normal">(diperbarui saat ditandai selesai)</span>
                             </label>
                             <select id="kondisi_perangkat" name="kondisi_perangkat"
                                     class="w-full text-xs rounded-lg border border-slate-200 p-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors">
@@ -249,7 +264,7 @@
 
             <!-- Banner Notifikasi Mockup 4.5.20 -->
             <div class="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-blue-900 leading-relaxed">
-                Setelah ditandai selesai, pelapor akan diminta memberikan tanggapan atas hasil perbaikan.
+                Setelah ditandai selesai, Admin akan memvalidasi hasil perbaikan sebelum pelapor diminta memberikan tanggapan.
             </div>
         </div>
 

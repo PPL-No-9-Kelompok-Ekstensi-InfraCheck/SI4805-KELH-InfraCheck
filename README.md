@@ -15,7 +15,7 @@
 
 ## 👥 Identitas Tim Pengembang
 
-Pengembangan aplikasi **InfraCheck** dilakukan secara kolaboratif oleh 7 anggota tim dengan pembagian peran dan tanggung jawab *Product Backlog Item* (PBI) sebagai berikut:
+Pengembangan aplikasi **InfraCheck** dilakukan secara kolaboratif oleh 7 anggota tim dengan pembagian peran dan tanggung jawab *Product Backlog Item* (PBI) sebagai berikut ini:
 
 | No. | Nama Mahasiswa | NIM | Peran / Fokus | Tanggung Jawab PBI |
 | :---: | :--- | :---: | :--- | :--- |

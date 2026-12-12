@@ -139,9 +139,12 @@
 
                 <!-- Foto Dokumentasi -->
                 <div>
-                    <label for="foto" class="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Foto Dokumentasi Kerusakan <span class="text-slate-400 font-normal">(opsional, maks. 5 foto)</span>
-                    </label>
+                    <div class="flex items-center justify-between mb-1.5">
+                        <label for="foto" class="block text-xs font-semibold text-slate-700">
+                            Foto Dokumentasi Kerusakan <span class="text-slate-400 font-normal">(opsional, maks. 5 foto)</span>
+                        </label>
+                        <span id="infoJumlahFoto" class="text-[11px] font-medium text-slate-500">0 / 5 foto dipilih</span>
+                    </div>
                     <label
                         for="foto"
                         id="areaUnggah"
@@ -168,6 +171,9 @@
                             class="sr-only"
                         >
                     </label>
+                    @error('foto')
+                        <p class="mt-1.5 text-xs font-medium text-red-500">{{ $message }}</p>
+                    @enderror
                     @error('foto.*')
                         <p class="mt-1.5 text-xs font-medium text-red-500">{{ $message }}</p>
                     @enderror
@@ -177,7 +183,8 @@
                 <div class="flex items-center gap-3 pt-2">
                     <button
                         type="submit"
-                        class="inline-flex items-center gap-2 px-5 py-2.5 bg-[#e11d48] hover:bg-[#be123c] text-white font-semibold rounded-lg shadow-md hover:shadow-lg transition-all duration-150 active:scale-[0.99] text-sm tracking-wide"
+                        id="tombolKirimLaporan"
+                        class="inline-flex items-center gap-2 px-5 py-2.5 bg-[#e11d48] hover:bg-[#be123c] text-white font-semibold rounded-lg shadow-md hover:shadow-lg transition-all duration-150 active:scale-[0.99] text-sm tracking-wide disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-[#e11d48] disabled:hover:shadow-md disabled:active:scale-100"
                     >
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
@@ -238,32 +245,60 @@
     const peringatanDuplikat = document.getElementById('peringatanDuplikat');
     const detailDuplikat = document.getElementById('detailDuplikat');
     const budPerangkatAman = document.getElementById('budPerangkatAman');
+    const tombolKirimLaporan = document.getElementById('tombolKirimLaporan');
+    let urutanCekDuplikat = 0;
+
+    function aturStatusTombolKirim(dinonaktifkan) {
+        if (!tombolKirimLaporan) return;
+        tombolKirimLaporan.disabled = dinonaktifkan;
+        tombolKirimLaporan.setAttribute('aria-disabled', dinonaktifkan ? 'true' : 'false');
+        if (dinonaktifkan) {
+            tombolKirimLaporan.title = 'Pengiriman dinonaktifkan karena perangkat masih memiliki laporan aktif.';
+        } else {
+            tombolKirimLaporan.removeAttribute('title');
+        }
+    }
 
     async function cekDuplikat() {
         const idPerangkat = pilihPerangkat.value;
+        const cekSaatIni = ++urutanCekDuplikat;
 
-        // Sembunyikan semua status ketika belum memilih perangkat
+        // Sembunyikan semua status dan aktifkan kembali tombol ketika belum memilih perangkat
         peringatanDuplikat.classList.add('hidden');
         budPerangkatAman.classList.add('hidden');
-        if (!idPerangkat) return;
+        if (!idPerangkat) {
+            aturStatusTombolKirim(false);
+            return;
+        }
 
         try {
             const respons = await fetch(
                 "{{ route('reports.check') }}?id_perangkat=" + encodeURIComponent(idPerangkat),
                 { headers: { 'Accept': 'application/json' } }
             );
+            if (!respons.ok) {
+                throw new Error('HTTP ' + respons.status);
+            }
             const data = await respons.json();
+
+            // Abaikan respons lama jika pilihan perangkat sudah berubah
+            if (cekSaatIni !== urutanCekDuplikat) return;
 
             if (data.duplikat) {
                 detailDuplikat.textContent =
                     ' Perangkat ini sudah memiliki laporan ' + data.nomor_laporan +
-                    ' dengan status "' + data.nama_status + '".';
+                    ' dengan status "' + data.nama_status + '". Tombol kirim dinonaktifkan sampai perangkat lain dipilih.';
                 peringatanDuplikat.classList.remove('hidden');
+                aturStatusTombolKirim(true);
             } else {
                 budPerangkatAman.classList.remove('hidden');
+                aturStatusTombolKirim(false);
             }
         } catch (galat) {
             // Gagal memeriksa tidak menghalangi pengiriman; validasi server tetap berjalan
+            if (cekSaatIni === urutanCekDuplikat) {
+                aturStatusTombolKirim(false);
+            }
             console.warn('Gagal memeriksa laporan ganda:', galat);
         }
     }
@@ -289,17 +324,32 @@
     const inputFoto = document.getElementById('foto');
     const pratinjauFoto = document.getElementById('pratinjauFoto');
     const placeholderUnggah = document.getElementById('placeholderUnggah');
+    const infoJumlahFoto = document.getElementById('infoJumlahFoto');
+    const maksFoto = 5;
+
+    function perbaruiInfoFoto(jumlah) {
+        if (!infoJumlahFoto) return;
+        infoJumlahFoto.textContent = jumlah + ' / ' + maksFoto + ' foto dipilih';
+        if (jumlah > 0) {
+            infoJumlahFoto.classList.remove('text-slate-500');
+            infoJumlahFoto.classList.add('text-blue-600');
+        } else {
+            infoJumlahFoto.classList.add('text-slate-500');
+            infoJumlahFoto.classList.remove('text-blue-600');
+        }
+    }
 
     inputFoto.addEventListener('change', function () {
         const berkas = Array.from(inputFoto.files);
 
         // Batasi maksimal 5 foto
-        if (berkas.length > 5) {
-            alert('Maksimal 5 foto yang dapat diunggah.');
+        if (berkas.length > maksFoto) {
+            alert('Maksimal ' + maksFoto + ' foto yang dapat diunggah.');
             inputFoto.value = '';
             pratinjauFoto.innerHTML = '';
             pratinjauFoto.classList.add('hidden');
             placeholderUnggah.classList.remove('hidden');
+            perbaruiInfoFoto(0);
             return;
         }
 
@@ -307,6 +357,7 @@
         if (berkas.length === 0) {
             pratinjauFoto.classList.add('hidden');
             placeholderUnggah.classList.remove('hidden');
+            perbaruiInfoFoto(0);
             return;
         }
 
@@ -320,6 +371,9 @@
 
         placeholderUnggah.classList.add('hidden');
         pratinjauFoto.classList.remove('hidden');
+        perbaruiInfoFoto(berkas.length);
     });
+
+    perbaruiInfoFoto(0);
 </script>
 @endpush

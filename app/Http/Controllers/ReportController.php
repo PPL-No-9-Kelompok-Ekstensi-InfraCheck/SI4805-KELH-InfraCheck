@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\StoreReportRequest;
 use App\Models\Device;
 use App\Models\Report;
 use App\Models\ReportPhoto;
@@ -358,29 +359,10 @@ class ReportController extends Controller
     /**
      * Menyimpan laporan kerusakan baru beserta foto dokumentasinya.
      */
-    public function store(Request $request)
+    public function store(StoreReportRequest $request)
     {
         $pelapor = Auth::user();
-
-        $data = $request->validate([
-            'id_perangkat' => ['required', 'integer', 'exists:devices,id_perangkat'],
-            'id_urgensi' => ['required', 'integer', 'exists:urgency_levels,id_urgensi'],
-            'deskripsi_kerusakan' => ['required', 'string', 'min:10', 'max:5000'],
-            'foto' => ['nullable', 'array', 'max:5'],
-            'foto.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
-        ], [
-            'id_perangkat.required' => 'Perangkat wajib dipilih.',
-            'id_perangkat.exists' => 'Perangkat yang dipilih tidak ditemukan.',
-            'id_urgensi.required' => 'Tingkat urgensi wajib dipilih.',
-            'id_urgensi.exists' => 'Tingkat urgensi yang dipilih tidak valid.',
-            'deskripsi_kerusakan.required' => 'Deskripsi kerusakan wajib diisi.',
-            'deskripsi_kerusakan.min' => 'Deskripsi kerusakan minimal :min karakter.',
-            'deskripsi_kerusakan.max' => 'Deskripsi kerusakan maksimal :max karakter.',
-            'foto.max' => 'Maksimal :max foto dokumentasi yang dapat diunggah.',
-            'foto.*.image' => 'Berkas harus berupa gambar.',
-            'foto.*.mimes' => 'Format foto harus JPG, JPEG, PNG, atau WEBP.',
-            'foto.*.max' => 'Ukuran setiap foto maksimal 2 MB.',
-        ]);
+        $data = $request->validated();
 
         // Deteksi laporan ganda: tolak jika perangkat masih punya laporan aktif
         if ($this->cariLaporanAktif((int) $data['id_perangkat'])) {

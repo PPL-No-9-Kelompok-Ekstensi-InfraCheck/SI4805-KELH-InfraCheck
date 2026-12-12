@@ -9,8 +9,11 @@ use App\Models\ReportPhoto;
 use App\Models\ReportStatus;
 use App\Models\UrgencyLevel;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class ReportController extends Controller
 {
@@ -321,23 +324,7 @@ class ReportController extends Controller
 
             // Simpan foto dokumentasi tambahan (jika ada)
             if ($request->hasFile('foto')) {
-                $direktori = public_path('uploads/laporan');
-                if (! is_dir($direktori)) {
-                    mkdir($direktori, 0755, true);
-                }
-
-                foreach ($request->file('foto') as $foto) {
-                    $namaAsli = preg_replace('/[^A-Za-z0-9\.\-_]/', '', $foto->getClientOriginalName());
-                    $namaBerkas = time() . '_' . $laporan->id_laporan . '_' . uniqid() . '_' . $namaAsli;
-
-                    $foto->move($direktori, $namaBerkas);
-
-                    ReportPhoto::create([
-                        'id_laporan' => $laporan->id_laporan,
-                        'lokasi_berkas' => 'uploads/laporan/' . $namaBerkas,
-                        'waktu_unggah' => now(),
-                    ]);
-                }
+                $this->simpanFotoLaporan($laporan, Arr::wrap($request->file('foto', [])));
             }
         });
 
@@ -389,23 +376,7 @@ class ReportController extends Controller
 
             // Simpan foto dokumentasi kerusakan (jika ada)
             if ($request->hasFile('foto')) {
-                $direktori = public_path('uploads/laporan');
-                if (!is_dir($direktori)) {
-                    mkdir($direktori, 0755, true);
-                }
-
-                foreach ($request->file('foto') as $foto) {
-                    $namaAsli = preg_replace('/[^A-Za-z0-9\.\-_]/', '', $foto->getClientOriginalName());
-                    $namaBerkas = time() . '_' . $laporan->id_laporan . '_' . $namaAsli;
-
-                    $foto->move($direktori, $namaBerkas);
-
-                    ReportPhoto::create([
-                        'id_laporan' => $laporan->id_laporan,
-                        'lokasi_berkas' => 'uploads/laporan/' . $namaBerkas,
-                        'waktu_unggah' => now(),
-                    ]);
-                }
+                $this->simpanFotoLaporan($laporan, Arr::wrap($request->file('foto', [])));
             }
 
             return $laporan;
@@ -417,6 +388,44 @@ class ReportController extends Controller
                 'status' => 'Laporan kerusakan berhasil diajukan.',
                 'nomor_laporan' => $laporan->nomor_laporan,
             ]);
+    }
+
+    /**
+     * Menyimpan berkas foto dokumentasi laporan ke direktori publik dan mencatatnya di basis data.
+     *
+     * @param  array<int, UploadedFile>  $daftarFoto
+     */
+    private function simpanFotoLaporan(Report $laporan, array $daftarFoto): void
+    {
+        if ($daftarFoto === []) {
+            return;
+        }
+
+        $direktori = public_path('uploads/laporan');
+        if (! is_dir($direktori)) {
+            mkdir($direktori, 0755, true);
+        }
+
+        foreach ($daftarFoto as $foto) {
+            if (! $foto instanceof UploadedFile) {
+                continue;
+            }
+
+            $namaAsli = preg_replace('/[^A-Za-z0-9\.\-_]/', '', $foto->getClientOriginalName());
+            if ($namaAsli === '' || $namaAsli === null) {
+                $namaAsli = 'foto.' . ($foto->guessExtension() ?: 'jpg');
+            }
+
+            $namaBerkas = time() . '_' . $laporan->id_laporan . '_' . Str::random(8) . '_' . $namaAsli;
+
+            $foto->move($direktori, $namaBerkas);
+
+            ReportPhoto::create([
+                'id_laporan' => $laporan->id_laporan,
+                'lokasi_berkas' => 'uploads/laporan/' . $namaBerkas,
+                'waktu_unggah' => now(),
+            ]);
+        }
     }
 
     /**

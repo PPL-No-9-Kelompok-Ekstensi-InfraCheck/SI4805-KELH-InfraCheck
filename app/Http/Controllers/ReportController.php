@@ -18,17 +18,6 @@ use Illuminate\Support\Str;
 class ReportController extends Controller
 {
     /**
-     * Status laporan yang dianggap masih aktif (perangkat sedang ditangani).
-     */
-    private const STATUS_AKTIF = [
-        'Menunggu Verifikasi',
-        'Diverifikasi',
-        'Ditugaskan',
-        'Sedang Dikerjakan',
-        'Menunggu Validasi',
-    ];
-
-    /**
      * Menampilkan daftar laporan kerusakan milik Pelapor yang sedang login.
      */
     public function index(Request $request)
@@ -37,12 +26,8 @@ class ReportController extends Controller
         $filterStatus = trim((string) $request->query('status', ''));
 
         $laporan = Report::with(['device.room.building', 'status', 'urgency', 'assignments.progressUpdates'])
-            ->where('id_pelapor', $pelapor->id_pengguna)
-            ->when($filterStatus !== '', function ($query) use ($filterStatus) {
-                $query->whereHas('status', function ($subQuery) use ($filterStatus) {
-                    $subQuery->where('nama_status', $filterStatus);
-                });
-            })
+            ->milikPelapor($pelapor->id_pengguna)
+            ->denganStatus($filterStatus)
             ->orderByDesc('waktu_laporan')
             ->orderByDesc('id_laporan')
             ->paginate(10)
@@ -50,13 +35,13 @@ class ReportController extends Controller
 
         // Ringkasan laporan milik pelapor untuk kartu statistik
         $seluruhLaporan = Report::with('status')
-            ->where('id_pelapor', $pelapor->id_pengguna)
+            ->milikPelapor($pelapor->id_pengguna)
             ->get();
 
         $ringkasan = [
             'total' => $seluruhLaporan->count(),
             'aktif' => $seluruhLaporan->filter(
-                fn ($item) => in_array($item->status?->nama_status, self::STATUS_AKTIF, true)
+                fn ($item) => in_array($item->status?->nama_status, Report::STATUS_AKTIF, true)
             )->count(),
             'selesai' => $seluruhLaporan->where('status.nama_status', 'Selesai')->count(),
             'ditolak' => $seluruhLaporan->whereIn('status.nama_status', ['Ditolak', 'Dibatalkan'])->count(),
@@ -439,7 +424,7 @@ class ReportController extends Controller
                 $query->where('id_laporan', '!=', $kecualikanIdLaporan);
             })
             ->whereHas('status', function ($query) {
-                $query->whereIn('nama_status', self::STATUS_AKTIF);
+                $query->whereIn('nama_status', Report::STATUS_AKTIF);
             })
             ->first();
     }

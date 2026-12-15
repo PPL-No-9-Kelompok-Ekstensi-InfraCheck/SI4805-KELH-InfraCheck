@@ -379,4 +379,23 @@ class DeviceTest extends TestCase
             ->assertOk()
             ->assertSee(route('devices.show', $device));
     }
+
+    public function test_pengguna_dengan_hak_lihat_dapat_bernavigasi_tanpa_aksi_kelola(): void
+    {
+        $device = Device::firstOrFail();
+        $pimpinan = User::where('email', 'pimpinan@infracheck.ac.id')->firstOrFail();
+        $pimpinan->role->permissions()->attach(Permission::where('kode', 'devices.view')->firstOrFail());
+        $this->actingAs($pimpinan->fresh());
+
+        $this->get(route('devices.index'))
+            ->assertOk()
+            ->assertSee(route('devices.show', $device))
+            ->assertDontSee(route('devices.create'))
+            ->assertDontSee(route('devices.edit', $device));
+
+        $this->get(route('devices.show', $device))
+            ->assertOk()
+            ->assertSee(route('devices.index'))
+            ->assertDontSee(route('devices.edit', $device));
+    }
 }

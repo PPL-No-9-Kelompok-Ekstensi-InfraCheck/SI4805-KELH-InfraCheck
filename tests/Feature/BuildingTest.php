@@ -2,11 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Enums\Kondisi;
 use App\Models\Building;
+use App\Models\Device;
+use App\Models\DeviceType;
+use App\Models\InfrastructureCategory;
+use App\Models\Permission;
 use App\Models\Role;
 use App\Models\Room;
 use App\Models\User;
+use Database\Seeders\PermissionSeeder;
+use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -20,8 +28,8 @@ class BuildingTest extends TestCase
 
         // This key exists only in the test process; no .env is required or modified.
         config(['app.key' => 'base64:'.base64_encode(str_repeat('t', 32))]);
-        $this->seed(\Database\Seeders\RoleSeeder::class);
-        $this->seed(\Database\Seeders\PermissionSeeder::class);
+        $this->seed(RoleSeeder::class);
+        $this->seed(PermissionSeeder::class);
     }
 
     public function test_admin_can_view_buildings_and_the_dashboard_link(): void
@@ -308,6 +316,135 @@ class BuildingTest extends TestCase
         $this->actingAs($this->makeUser())->get(route('buildings.edit', 999))->assertNotFound();
         $this->put(route('buildings.update', 999), ['kode_gedung' => 'NEW', 'nama_gedung' => 'Baru'])->assertNotFound();
         $this->delete(route('buildings.destroy', 999))->assertNotFound();
+    }
+
+    public function test_buildings_index_includes_accurate_device_count_through_rooms(): void
+    {
+        $building = $this->makeBuilding();
+        $room = Room::create(['id_gedung' => $building->id_gedung, 'kode_ruangan' => 'R.101', 'nama_ruangan' => 'Ruang 101']);
+        $category = InfrastructureCategory::create(['nama_kategori' => 'Jaringan']);
+        $type = DeviceType::create(['id_kategori' => $category->id_kategori, 'nama_jenis' => 'Router']);
+        Device::create([
+            'id_jenis' => $type->id_jenis,
+            'id_ruangan' => $room->id_ruangan,
+            'kode_aset' => 'AST-GD-01',
+            'nama_perangkat' => 'Router Gedung 1',
+            'kondisi' => Kondisi::Baik,
+        ]);
+
+        $response = $this->actingAs($this->makeUser())->get(route('buildings.index'));
+
+        $response->assertOk();
+        $this->assertSame(1, $response->viewData('buildings')->first()->devices_count);
+    }
+
+    public function test_internal_whitespace_is_normalized_and_blocks_visually_duplicate_codes(): void
+    {
+        $admin = $this->makeUser();
+
+        $this->actingAs($admin)->post(route('buildings.store'), [
+            'kode_gedung' => '  GKB   01  ',
+            'nama_gedung' => '  Gedung   Kuliah   Bersama  ',
+        ])->assertRedirect(route('buildings.index'))->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('buildings', [
+            'kode_gedung' => 'GKB 01',
+            'nama_gedung' => 'Gedung Kuliah Bersama',
+        ]);
+
+        $this->actingAs($admin)->post(route('buildings.store'), [
+            'kode_gedung' => 'GKB    01',
+            'nama_gedung' => 'Gedung Duplikat',
+        ])->assertSessionHasErrors(['kode_gedung' => 'Kode gedung sudah digunakan.']);
+
+        $this->assertDatabaseCount('buildings', 1);
+    }
+
+    #[DataProvider('writeMethods')]
+    public function test_duplicate_created_after_validation_returns_validation_error_instead_of_500(string $method): void
+    {
+        $building = $this->makeBuilding();
+        Building::saving(function (Building $model): void {
+            DB::table('buildings')->insert([
+                'kode_gedung' => $model->kode_gedung,
+                'nama_gedung' => 'Gedung Pesaing',
+            ]);
+        });
+        $url = $method === 'post' ? route('buildings.store') : route('buildings.update', $building);
+
+        $this->actingAs($this->makeUser())->{$method}($url, [
+            'kode_gedung' => 'RACE-01',
+            'nama_gedung' => 'Gedung Uji Konkurensi',
+        ])->assertRedirect()->assertSessionHasErrors(['kode_gedung' => 'Kode gedung sudah digunakan.']);
+
+        $this->assertDatabaseCount('buildings', 2);
+        $this->assertSame('GKB-1', $building->fresh()->kode_gedung);
+    }
+
+    public static function writeMethods(): array
+    {
+        return ['tambah' => ['post'], 'ubah' => ['put']];
+    }
+
+    public function test_invalid_search_uses_indonesian_messages_and_wildcards_are_escaped(): void
+    {
+        $this->makeBuilding(['kode_gedung' => 'GKB_100%', 'nama_gedung' => 'Gedung 100% Hijau']);
+        $this->makeBuilding(['kode_gedung' => 'GKBX1000', 'nama_gedung' => 'Gedung Biasa']);
+
+        $admin = $this->makeUser();
+        $this->actingAs($admin)->get(route('buildings.index', ['q' => ['invalid']]))
+            ->assertSessionHasErrors(['q' => 'Pencarian gedung harus berupa teks.']);
+        $this->actingAs($admin)->get(route('buildings.index', ['q' => str_repeat('x', 256)]))
+            ->assertSessionHasErrors(['q' => 'Pencarian gedung maksimal 255 karakter.']);
+
+        $response = $this->actingAs($admin)->get(route('buildings.index', ['q' => 'GKB_100%']));
+        $response->assertOk()->assertSee('Gedung 100% Hijau')->assertDontSee('Gedung Biasa');
+        $this->assertSame(1, $response->viewData('buildings')->total());
+    }
+
+    #[DataProvider('permissionEndpoints')]
+    public function test_admin_without_action_permission_is_forbidden(string $method, string $route, string $permission): void
+    {
+        $building = $this->makeBuilding();
+        $admin = $this->makeUser();
+        $admin->role->permissions()->detach(Permission::where('kode', $permission)->value('id_hak_akses'));
+        $url = route($route, in_array($route, ['buildings.edit', 'buildings.update', 'buildings.destroy']) ? [$building] : []);
+
+        $this->actingAs($admin)->{$method}($url, ['kode_gedung' => 'NEW', 'nama_gedung' => 'Diubah'])
+            ->assertForbidden();
+
+        $this->assertDatabaseCount('buildings', 1);
+        $this->assertSame('GKB-1', $building->fresh()->kode_gedung);
+    }
+
+    public static function permissionEndpoints(): array
+    {
+        return [
+            'daftar' => ['get', 'buildings.index', 'buildings.view'],
+            'form tambah' => ['get', 'buildings.create', 'buildings.create'],
+            'simpan' => ['post', 'buildings.store', 'buildings.create'],
+            'form edit' => ['get', 'buildings.edit', 'buildings.update'],
+            'ubah PUT' => ['put', 'buildings.update', 'buildings.update'],
+            'ubah PATCH' => ['patch', 'buildings.update', 'buildings.update'],
+            'hapus' => ['delete', 'buildings.destroy', 'buildings.delete'],
+        ];
+    }
+
+    public function test_view_only_admin_sees_no_write_controls_and_non_admin_hides_sidebar_menu(): void
+    {
+        $building = $this->makeBuilding();
+        $admin = $this->makeUser();
+        $admin->role->permissions()->detach(Permission::whereIn('kode', ['buildings.create', 'buildings.update', 'buildings.delete'])->pluck('id_hak_akses'));
+
+        $this->actingAs($admin)->get(route('buildings.index'))->assertOk()
+            ->assertDontSee(route('buildings.create'))
+            ->assertDontSee(route('buildings.edit', $building))
+            ->assertDontSee('Hapus gedung', false);
+
+        $pelapor = $this->makeUser('Pelapor');
+        $pelapor->role->permissions()->syncWithoutDetaching([Permission::where('kode', 'buildings.view')->value('id_hak_akses')]);
+
+        $this->actingAs($pelapor)->get(route('dashboard'))->assertOk()->assertDontSee(route('buildings.index'));
     }
 
     private function makeBuilding(array $attributes = []): Building

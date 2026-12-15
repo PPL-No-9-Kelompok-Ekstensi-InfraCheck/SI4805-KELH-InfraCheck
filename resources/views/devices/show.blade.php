@@ -100,12 +100,23 @@
                         @empty
                             <tr>
                                 <td colspan="4" class="px-6 py-8 text-center text-slate-500 text-sm">
-                                    Belum ada laporan kerusakan untuk perangkat ini.
+                                    @if ($reports->total() === 0)
+                                        Belum ada laporan kerusakan untuk perangkat ini.
+                                    @else
+                                        Tidak ada laporan di halaman ini.
+                                        <a href="{{ $reports->url(1) }}" class="text-blue-700 underline">Kembali ke halaman pertama</a>
+                                    @endif
                                 </td>
                             </tr>
                         @endforelse
                     </tbody>
                 </table>
+
+                @if ($reports->hasPages())
+                    <div class="px-6 py-4 border-t border-slate-100">
+                        {{ $reports->links() }}
+                    </div>
+                @endif
             </div>
         </div>
 
@@ -116,13 +127,11 @@
                 <dl class="space-y-4 text-sm">
                     <div>
                         <dt class="text-slate-400">Total Laporan</dt>
-                        <dd class="mt-0.5 text-2xl font-bold text-slate-900">{{ $reports->count() }}</dd>
+                        <dd class="mt-0.5 text-2xl font-bold text-slate-900">{{ $reports->total() }}</dd>
                     </div>
                     <div>
                         <dt class="text-slate-400">Laporan Aktif</dt>
-                        <dd class="mt-0.5 text-2xl font-bold text-slate-900">
-                            {{ $reports->reject(fn ($report) => in_array($report->status?->nama_status, ['Selesai', 'Ditolak', 'Dibatalkan'], true))->count() }}
-                        </dd>
+                        <dd class="mt-0.5 text-2xl font-bold text-slate-900">{{ $activeReportCount }}</dd>
                     </div>
                 </dl>
             </div>

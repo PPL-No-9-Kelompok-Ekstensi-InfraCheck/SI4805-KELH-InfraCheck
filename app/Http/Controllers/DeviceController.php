@@ -31,12 +31,17 @@ class DeviceController extends Controller
             $history->where('id_pelapor', $user->id_pengguna);
         }
 
-        $reports = $history
-            ->with(['status', 'urgency', 'priority', 'reporter'])
-            ->orderByDesc('waktu_laporan')
-            ->get();
+        $activeReportCount = (clone $history)
+            ->whereDoesntHave('status', fn ($query) => $query->whereIn('nama_status', ['Selesai', 'Ditolak', 'Dibatalkan']))
+            ->count();
 
-        return view('devices.show', compact('device', 'reports'));
+        $reports = $history
+            ->with(['status', 'reporter'])
+            ->orderByDesc('waktu_laporan')
+            ->orderByDesc('id_laporan')
+            ->paginate(10);
+
+        return view('devices.show', compact('device', 'reports', 'activeReportCount'));
     }
 
     public function create()

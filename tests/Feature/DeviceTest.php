@@ -363,6 +363,38 @@ class DeviceTest extends TestCase
         $response->assertNotFound();
     }
 
+    public function test_show_membagi_riwayat_tanpa_mengubah_total_dan_jumlah_aktif(): void
+    {
+        $device = Device::create($this->payload(['kode_aset' => 'AST-RIWAYAT-HALAMAN']));
+        $statusAktif = ReportStatus::where('nama_status', 'Menunggu Verifikasi')->firstOrFail();
+        $statusSelesai = ReportStatus::where('nama_status', 'Selesai')->firstOrFail();
+        $data = [
+            'id_pelapor'          => User::where('email', 'pelapor@infracheck.ac.id')->firstOrFail()->id_pengguna,
+            'id_ruangan'          => $device->id_ruangan,
+            'id_urgensi'          => UrgencyLevel::firstOrFail()->id_urgensi,
+            'deskripsi_kerusakan' => 'Lampu indikator mati',
+            'waktu_laporan'       => now(),
+        ];
+
+        $laporanTerlama = $device->reports()->create(['id_status' => $statusSelesai->id_status] + $data);
+        for ($i = 0; $i < 10; $i++) {
+            $device->reports()->create(['id_status' => $statusAktif->id_status] + $data);
+        }
+
+        $halamanKedua = route('devices.show', [$device, 'page' => 2]);
+
+        $this->actingAs($this->admin())->get(route('devices.show', $device))
+            ->assertOk()
+            ->assertSee($halamanKedua)
+            ->assertDontSee($laporanTerlama->nomor_laporan);
+
+        $this->get($halamanKedua)
+            ->assertOk()
+            ->assertSee($laporanTerlama->nomor_laporan)
+            ->assertViewHas('reports', fn ($reports) => $reports->total() === 11)
+            ->assertViewHas('activeReportCount', 10);
+    }
+
     public function test_guest_cannot_access_show(): void
     {
         $device = Device::firstOrFail();

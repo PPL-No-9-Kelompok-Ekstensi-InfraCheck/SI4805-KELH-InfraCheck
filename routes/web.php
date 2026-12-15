@@ -86,10 +86,14 @@ Route::middleware('auth')->group(function () {
         ->middlewareFor(['edit', 'update'], 'permission:buildings.update')
         ->middlewareFor('destroy', 'permission:buildings.delete');
 
-    // PBI 5 - Ruangan
+    // PBI 5 - Ruangan (Admin aktif dan hak akses per aksi)
     Route::resource('rooms', RoomController::class)
         ->except(['show'])
-        ->middleware('can:manage-rooms');
+        ->middleware('can:manage-rooms')
+        ->middlewareFor('index', 'permission:rooms.view')
+        ->middlewareFor(['create', 'store'], 'permission:rooms.create')
+        ->middlewareFor(['edit', 'update'], 'permission:rooms.update')
+        ->middlewareFor('destroy', 'permission:rooms.delete');
 
     // PBI 6 - Kategori Infrastruktur (Admin aktif dan hak akses per aksi)
     Route::resource('categories', InfrastructureCategoryController::class)

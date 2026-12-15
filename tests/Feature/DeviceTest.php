@@ -6,6 +6,7 @@ use Tests\TestCase;
 use App\Models\User;
 use App\Models\Device;
 use App\Models\DeviceType;
+use App\Models\Permission;
 use App\Models\Room;
 use App\Models\Report;
 use App\Models\ReportStatus;
@@ -329,6 +330,30 @@ class DeviceTest extends TestCase
 
         $response->assertOk();
         $response->assertSee('Belum ada laporan kerusakan untuk perangkat ini.');
+    }
+
+    public function test_show_hanya_menampilkan_laporan_sendiri_untuk_pelapor_dengan_hak_lihat_perangkat(): void
+    {
+        $device = Device::create($this->payload(['kode_aset' => 'AST-RIWAYAT-TERBATAS']));
+        $pelapor = User::where('email', 'pelapor@infracheck.ac.id')->firstOrFail();
+        $pelapor->role->permissions()->attach(Permission::where('kode', 'devices.view')->firstOrFail());
+        $pelaporLain = User::where('email', 'teknisi@infracheck.ac.id')->firstOrFail();
+        $data = [
+            'id_ruangan'          => $device->id_ruangan,
+            'id_status'           => ReportStatus::firstOrFail()->id_status,
+            'id_urgensi'          => UrgencyLevel::firstOrFail()->id_urgensi,
+            'deskripsi_kerusakan' => 'Lampu indikator mati',
+            'waktu_laporan'       => now(),
+        ];
+        $laporanSendiri = $device->reports()->create(['id_pelapor' => $pelapor->id_pengguna] + $data);
+        $laporanLain = $device->reports()->create(['id_pelapor' => $pelaporLain->id_pengguna] + $data);
+
+        $this->actingAs($pelapor->fresh())
+            ->get(route('devices.show', $device))
+            ->assertOk()
+            ->assertSee($laporanSendiri->nomor_laporan)
+            ->assertDontSee($laporanLain->nomor_laporan)
+            ->assertDontSee($pelaporLain->nama);
     }
 
     public function test_show_mengembalikan_404_untuk_perangkat_tidak_ada(): void

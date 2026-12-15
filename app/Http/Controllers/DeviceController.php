@@ -20,11 +20,18 @@ class DeviceController extends Controller
         return view('devices.index', compact('devices'));
     }
 
-    public function show(Device $device)
+    public function show(Request $request, Device $device)
     {
         $device->load(['deviceType.category', 'room.building']);
+        $user = $request->user();
 
-        $reports = $device->reports()
+        $history = $device->reports();
+
+        if (! $user->hasRole(['Admin', 'Pimpinan'])) {
+            $history->where('id_pelapor', $user->id_pengguna);
+        }
+
+        $reports = $history
             ->with(['status', 'urgency', 'priority', 'reporter'])
             ->orderByDesc('waktu_laporan')
             ->get();

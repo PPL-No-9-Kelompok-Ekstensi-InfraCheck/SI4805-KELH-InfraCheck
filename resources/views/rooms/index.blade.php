@@ -3,6 +3,11 @@
 @section('title', 'Data Ruangan')
 
 @section('content')
+    @php
+        $canUpdateRoom = auth()->user()->hasPermission('rooms.update');
+        $canDeleteRoom = auth()->user()->hasPermission('rooms.delete');
+        $showRoomActions = $canUpdateRoom || $canDeleteRoom;
+    @endphp
     <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
         <p class="text-sm text-slate-600">Kelola ruangan dan gedung kampus. Ruangan yang direferensikan perangkat atau laporan tidak dapat dihapus.</p>
         @if (auth()->user()->hasPermission('rooms.create'))
@@ -49,7 +54,9 @@
                         <th scope="col" class="p-3">Gedung</th>
                         <th scope="col" class="p-3">Perangkat</th>
                         <th scope="col" class="p-3">Laporan</th>
-                        <th scope="col" class="p-3">Aksi</th>
+                        @if ($showRoomActions)
+                            <th scope="col" class="p-3">Aksi</th>
+                        @endif
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
@@ -66,24 +73,26 @@
                             </td>
                             <td class="p-3">{{ $room->devices_count ?? 0 }}</td>
                             <td class="p-3">{{ $room->reports_count ?? 0 }}</td>
-                            <td class="p-3">
-                                <div class="flex items-center gap-3">
-                                    @if (auth()->user()->hasPermission('rooms.update'))
-                                        <a href="{{ route('rooms.edit', $room) }}" class="font-medium text-blue-700 hover:underline" aria-label="Edit ruangan {{ $room->kode_ruangan }}">Edit</a>
-                                    @endif
-                                    @if (auth()->user()->hasPermission('rooms.delete'))
-                                        <form action="{{ route('rooms.destroy', $room) }}" method="POST" onsubmit="return confirm('Hapus ruangan ini? Tindakan ini tidak dapat dibatalkan.');">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="font-medium text-red-700 hover:underline" aria-label="Hapus ruangan {{ $room->kode_ruangan }}">Hapus</button>
-                                        </form>
-                                    @endif
-                                </div>
-                            </td>
+                            @if ($showRoomActions)
+                                <td class="p-3">
+                                    <div class="flex items-center gap-3">
+                                        @if ($canUpdateRoom)
+                                            <a href="{{ route('rooms.edit', $room) }}" class="font-medium text-blue-700 hover:underline" aria-label="Edit ruangan {{ $room->kode_ruangan }}">Edit</a>
+                                        @endif
+                                        @if ($canDeleteRoom)
+                                            <form action="{{ route('rooms.destroy', $room) }}" method="POST" onsubmit="return confirm('Hapus ruangan ini? Tindakan ini tidak dapat dibatalkan.');">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit" class="font-medium text-red-700 hover:underline" aria-label="Hapus ruangan {{ $room->kode_ruangan }}">Hapus</button>
+                                            </form>
+                                        @endif
+                                    </div>
+                                </td>
+                            @endif
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="6" class="p-10 text-center text-slate-500">
+                            <td colspan="{{ $showRoomActions ? 6 : 5 }}" class="p-10 text-center text-slate-500">
                                 {{ ($search !== '' || $selectedBuilding !== null) ? 'Tidak ada ruangan yang sesuai dengan pencarian.' : 'Belum ada data ruangan. Tambahkan ruangan pertama Anda.' }}
                             </td>
                         </tr>

@@ -356,7 +356,13 @@ class InfrastructureCategoryTest extends TestCase
         $this->actingAs($admin)->get(route('categories.index'))->assertOk()
             ->assertDontSee(route('categories.create'))
             ->assertDontSee(route('categories.edit', $category))
-            ->assertDontSee('Hapus kategori', false);
+            ->assertDontSee('Hapus kategori', false)
+            ->assertDontSee('<th scope="col" class="p-3">Aksi</th>', false);
+
+        $category->delete();
+        $this->actingAs($admin)->get(route('categories.index'))->assertOk()
+            ->assertDontSee('<th scope="col" class="p-3">Aksi</th>', false)
+            ->assertSee('colspan="3"', false);
     }
 
     public function test_menu_is_hidden_from_non_admin_even_with_category_permission(): void

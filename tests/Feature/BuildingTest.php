@@ -439,7 +439,13 @@ class BuildingTest extends TestCase
         $this->actingAs($admin)->get(route('buildings.index'))->assertOk()
             ->assertDontSee(route('buildings.create'))
             ->assertDontSee(route('buildings.edit', $building))
-            ->assertDontSee('Hapus gedung', false);
+            ->assertDontSee('Hapus gedung', false)
+            ->assertDontSee('<th scope="col" class="p-3">Aksi</th>', false);
+
+        $building->delete();
+        $this->actingAs($admin)->get(route('buildings.index'))->assertOk()
+            ->assertDontSee('<th scope="col" class="p-3">Aksi</th>', false)
+            ->assertSee('colspan="4"', false);
 
         $pelapor = $this->makeUser('Pelapor');
         $pelapor->role->permissions()->syncWithoutDetaching([Permission::where('kode', 'buildings.view')->value('id_hak_akses')]);

@@ -557,7 +557,13 @@ class RoomTest extends TestCase
         $this->actingAs($admin)->get(route('rooms.index'))->assertOk()
             ->assertDontSee(route('rooms.create'))
             ->assertDontSee(route('rooms.edit', $room))
-            ->assertDontSee('Hapus ruangan', false);
+            ->assertDontSee('Hapus ruangan', false)
+            ->assertDontSee('<th scope="col" class="p-3">Aksi</th>', false);
+
+        $room->delete();
+        $this->actingAs($admin)->get(route('rooms.index'))->assertOk()
+            ->assertDontSee('<th scope="col" class="p-3">Aksi</th>', false)
+            ->assertSee('colspan="5"', false);
 
         $pelapor = $this->makeUser('Pelapor');
         $pelapor->role->permissions()->syncWithoutDetaching([Permission::where('kode', 'rooms.view')->value('id_hak_akses')]);

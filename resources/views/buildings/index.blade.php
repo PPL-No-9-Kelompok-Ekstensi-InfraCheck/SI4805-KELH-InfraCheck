@@ -3,6 +3,11 @@
 @section('title', 'Data Gedung')
 
 @section('content')
+    @php
+        $canUpdateBuilding = auth()->user()->hasPermission('buildings.update');
+        $canDeleteBuilding = auth()->user()->hasPermission('buildings.delete');
+        $showBuildingActions = $canUpdateBuilding || $canDeleteBuilding;
+    @endphp
     <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
         <p class="text-sm text-slate-600">Kelola kode dan nama gedung kampus. Gedung yang memiliki ruangan tidak dapat dihapus.</p>
         @if (auth()->user()->hasPermission('buildings.create'))
@@ -36,7 +41,9 @@
                         <th scope="col" class="p-3">Nama Gedung</th>
                         <th scope="col" class="p-3">Jumlah Ruangan</th>
                         <th scope="col" class="p-3">Jumlah Perangkat</th>
-                        <th scope="col" class="p-3">Aksi</th>
+                        @if ($showBuildingActions)
+                            <th scope="col" class="p-3">Aksi</th>
+                        @endif
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
@@ -46,24 +53,26 @@
                             <td class="p-3 text-slate-800">{{ $building->nama_gedung }}</td>
                             <td class="p-3">{{ $building->rooms_count }}</td>
                             <td class="p-3">{{ $building->devices_count ?? 0 }}</td>
-                            <td class="p-3">
-                                <div class="flex items-center gap-3">
-                                    @if (auth()->user()->hasPermission('buildings.update'))
-                                        <a href="{{ route('buildings.edit', $building) }}" class="font-medium text-blue-700 hover:underline" aria-label="Edit gedung {{ $building->kode_gedung }}">Edit</a>
-                                    @endif
-                                    @if (auth()->user()->hasPermission('buildings.delete'))
-                                        <form action="{{ route('buildings.destroy', $building) }}" method="POST" onsubmit="return confirm('Hapus gedung ini? Tindakan ini tidak dapat dibatalkan.');">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="font-medium text-red-700 hover:underline" aria-label="Hapus gedung {{ $building->kode_gedung }}">Hapus</button>
-                                        </form>
-                                    @endif
-                                </div>
-                            </td>
+                            @if ($showBuildingActions)
+                                <td class="p-3">
+                                    <div class="flex items-center gap-3">
+                                        @if ($canUpdateBuilding)
+                                            <a href="{{ route('buildings.edit', $building) }}" class="font-medium text-blue-700 hover:underline" aria-label="Edit gedung {{ $building->kode_gedung }}">Edit</a>
+                                        @endif
+                                        @if ($canDeleteBuilding)
+                                            <form action="{{ route('buildings.destroy', $building) }}" method="POST" onsubmit="return confirm('Hapus gedung ini? Tindakan ini tidak dapat dibatalkan.');">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit" class="font-medium text-red-700 hover:underline" aria-label="Hapus gedung {{ $building->kode_gedung }}">Hapus</button>
+                                            </form>
+                                        @endif
+                                    </div>
+                                </td>
+                            @endif
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="5" class="p-10 text-center text-slate-500">
+                            <td colspan="{{ $showBuildingActions ? 5 : 4 }}" class="p-10 text-center text-slate-500">
                                 {{ $search !== '' ? 'Tidak ada gedung yang sesuai dengan pencarian.' : 'Belum ada data gedung. Tambahkan gedung pertama Anda.' }}
                             </td>
                         </tr>

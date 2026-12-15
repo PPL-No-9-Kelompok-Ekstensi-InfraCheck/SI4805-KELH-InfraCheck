@@ -3,6 +3,11 @@
 @section('title', 'Kategori Infrastruktur')
 
 @section('content')
+    @php
+        $canUpdateCategory = auth()->user()->hasPermission('categories.update');
+        $canDeleteCategory = auth()->user()->hasPermission('categories.delete');
+        $showCategoryActions = $canUpdateCategory || $canDeleteCategory;
+    @endphp
     <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
         <p class="text-sm text-slate-600">Kelola kategori infrastruktur teknologi. Kategori yang digunakan oleh jenis perangkat tidak dapat dihapus.</p>
         @if (auth()->user()->hasPermission('categories.create'))
@@ -35,7 +40,9 @@
                         <th scope="col" class="p-3">Nama Kategori</th>
                         <th scope="col" class="p-3">Jumlah Jenis Perangkat</th>
                         <th scope="col" class="p-3">Jumlah Perangkat</th>
-                        <th scope="col" class="p-3">Aksi</th>
+                        @if ($showCategoryActions)
+                            <th scope="col" class="p-3">Aksi</th>
+                        @endif
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
@@ -44,24 +51,26 @@
                             <td class="p-3 font-medium text-slate-800">{{ $category->nama_kategori }}</td>
                             <td class="p-3">{{ $category->device_types_count }}</td>
                             <td class="p-3">{{ $category->devices_count ?? 0 }}</td>
-                            <td class="p-3">
-                                <div class="flex items-center gap-3">
-                                    @if (auth()->user()->hasPermission('categories.update'))
-                                        <a href="{{ route('categories.edit', $category) }}" class="font-medium text-blue-700 hover:underline" aria-label="Edit kategori {{ $category->nama_kategori }}">Edit</a>
-                                    @endif
-                                    @if (auth()->user()->hasPermission('categories.delete'))
-                                        <form action="{{ route('categories.destroy', $category) }}" method="POST" onsubmit="return confirm('Hapus kategori ini? Tindakan ini tidak dapat dibatalkan.');">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="font-medium text-red-700 hover:underline" aria-label="Hapus kategori {{ $category->nama_kategori }}">Hapus</button>
-                                        </form>
-                                    @endif
-                                </div>
-                            </td>
+                            @if ($showCategoryActions)
+                                <td class="p-3">
+                                    <div class="flex items-center gap-3">
+                                        @if ($canUpdateCategory)
+                                            <a href="{{ route('categories.edit', $category) }}" class="font-medium text-blue-700 hover:underline" aria-label="Edit kategori {{ $category->nama_kategori }}">Edit</a>
+                                        @endif
+                                        @if ($canDeleteCategory)
+                                            <form action="{{ route('categories.destroy', $category) }}" method="POST" onsubmit="return confirm('Hapus kategori ini? Tindakan ini tidak dapat dibatalkan.');">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit" class="font-medium text-red-700 hover:underline" aria-label="Hapus kategori {{ $category->nama_kategori }}">Hapus</button>
+                                            </form>
+                                        @endif
+                                    </div>
+                                </td>
+                            @endif
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="4" class="p-10 text-center text-slate-500">{{ $search !== '' ? 'Tidak ada kategori yang sesuai dengan pencarian.' : 'Belum ada data kategori. Tambahkan kategori pertama Anda.' }}</td>
+                            <td colspan="{{ $showCategoryActions ? 4 : 3 }}" class="p-10 text-center text-slate-500">{{ $search !== '' ? 'Tidak ada kategori yang sesuai dengan pencarian.' : 'Belum ada data kategori. Tambahkan kategori pertama Anda.' }}</td>
                         </tr>
                     @endforelse
                 </tbody>

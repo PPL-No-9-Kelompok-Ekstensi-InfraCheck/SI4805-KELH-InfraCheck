@@ -374,6 +374,65 @@ class InfrastructureCategoryTest extends TestCase
         $this->delete(route('categories.destroy', 999))->assertNotFound();
     }
 
+    public function test_categories_index_includes_accurate_device_count_through_device_types(): void
+    {
+        $category = $this->makeCategory();
+        $typeA = DeviceType::create(['id_kategori' => $category->getKey(), 'nama_jenis' => 'Router']);
+        $typeB = DeviceType::create(['id_kategori' => $category->getKey(), 'nama_jenis' => 'Switch']);
+        $building = Building::create(['kode_gedung' => 'G-1', 'nama_gedung' => 'Gedung Uji']);
+        $room = Room::create(['id_gedung' => $building->getKey(), 'kode_ruangan' => 'R-1', 'nama_ruangan' => 'Ruang Uji']);
+
+        Device::create([
+            'id_jenis' => $typeA->getKey(),
+            'id_ruangan' => $room->getKey(),
+            'kode_aset' => 'NET-010',
+            'nama_perangkat' => 'Router Inti',
+            'kondisi' => Kondisi::Baik,
+        ]);
+        Device::create([
+            'id_jenis' => $typeB->getKey(),
+            'id_ruangan' => $room->getKey(),
+            'kode_aset' => 'NET-011',
+            'nama_perangkat' => 'Switch Lantai 1',
+            'kondisi' => Kondisi::Baik,
+        ]);
+
+        $response = $this->actingAs($this->makeUser())->get(route('categories.index'));
+
+        $response->assertOk();
+        $listed = $response->viewData('categories')->first();
+        $this->assertSame(2, $listed->device_types_count);
+        $this->assertSame(2, $listed->devices_count);
+    }
+
+    public function test_internal_whitespace_is_normalized_and_blocks_visually_duplicate_names(): void
+    {
+        $admin = $this->makeUser();
+
+        $this->actingAs($admin)->post(route('categories.store'), [
+            'nama_kategori' => '  Jaringan   &   Internet  ',
+        ])->assertRedirect(route('categories.index'))->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('infrastructure_categories', ['nama_kategori' => 'Jaringan & Internet']);
+
+        $this->actingAs($admin)->post(route('categories.store'), [
+            'nama_kategori' => 'Jaringan    &    Internet',
+        ])->assertSessionHasErrors(['nama_kategori' => 'Nama kategori sudah digunakan.']);
+
+        $this->assertDatabaseCount('infrastructure_categories', 1);
+    }
+
+    public function test_search_escapes_sql_like_wildcards(): void
+    {
+        $this->makeCategory('Jaringan_100%');
+        $this->makeCategory('JaringanX1000');
+
+        $response = $this->actingAs($this->makeUser())->get(route('categories.index', ['q' => 'Jaringan_100%']));
+
+        $response->assertOk()->assertSee('Jaringan_100%')->assertDontSee('JaringanX1000');
+        $this->assertSame(1, $response->viewData('categories')->total());
+    }
+
     private function endpointUrl(string $route, InfrastructureCategory $category): string
     {
         return route($route, in_array($route, ['categories.edit', 'categories.update', 'categories.destroy']) ? [$category] : []);

@@ -13,6 +13,9 @@ use Illuminate\View\View;
 
 class InfrastructureCategoryController extends Controller
 {
+    /**
+     * Menampilkan daftar kategori infrastruktur beserta jumlah jenis perangkat, perangkat, dan pencarian.
+     */
     public function index(Request $request): View
     {
         $validated = $request->validate([
@@ -24,9 +27,11 @@ class InfrastructureCategoryController extends Controller
         $search = trim($validated['q'] ?? '');
 
         $categories = InfrastructureCategory::query()
-            ->withCount('deviceTypes')
+            ->withCount(['deviceTypes', 'devices'])
             ->when($search !== '', function ($query) use ($search) {
-                $query->where('nama_kategori', 'like', '%'.$search.'%');
+                $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search).'%';
+
+                $query->whereRaw("nama_kategori LIKE ? ESCAPE '!'", [$pattern]);
             })
             ->orderBy('nama_kategori')
             ->orderBy('id_kategori')

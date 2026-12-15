@@ -9,12 +9,34 @@ use Illuminate\Validation\Rule;
 
 class InfrastructureCategoryRequest extends FormRequest
 {
+    /**
+     * Pastikan pengguna adalah Admin aktif dan memiliki hak akses aksi kategori terkait.
+     */
     public function authorize(): bool
     {
         return Gate::allows('manage-categories')
-            && $this->user()->hasPermission($this->isMethod('post') ? 'categories.create' : 'categories.update');
+            && $this->user()?->hasPermission($this->isMethod('post') ? 'categories.create' : 'categories.update') === true;
     }
 
+    /**
+     * Normalisasi spasi berlebih pada nama kategori bertipe teks sebelum validasi unik.
+     */
+    protected function prepareForValidation(): void
+    {
+        $value = $this->input('nama_kategori');
+
+        if (is_string($value)) {
+            $this->merge([
+                'nama_kategori' => preg_replace('/\s+/u', ' ', trim($value)) ?? '',
+            ]);
+        }
+    }
+
+    /**
+     * Aturan validasi tambah dan ubah kategori infrastruktur.
+     *
+     * @return array<string, mixed>
+     */
     public function rules(): array
     {
         $uniqueName = Rule::unique('infrastructure_categories', 'nama_kategori');
@@ -29,6 +51,11 @@ class InfrastructureCategoryRequest extends FormRequest
         ];
     }
 
+    /**
+     * Pesan validasi dalam Bahasa Indonesia.
+     *
+     * @return array<string, string>
+     */
     public function messages(): array
     {
         return [

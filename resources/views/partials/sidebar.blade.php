@@ -44,8 +44,8 @@
                 @if ($can('buildings.view') && $sidebarUser?->can('manage-buildings'))
                     <a href="{{ Route::has('buildings.index') ? route('buildings.index') : '#' }}" data-menu="buildings" class="{{ ($activeNav === 'buildings' || request()->routeIs('buildings.*')) ? $activeClass : $linkClass }}">Gedung</a>
                 @endif
-                @if ($can('rooms.view'))
-                    <a href="{{ Route::has('rooms.index') ? route('rooms.index') : '#' }}" class="{{ ($activeNav === 'rooms' || request()->routeIs('rooms.*')) ? $activeClass : $linkClass }}">Ruangan</a>
+                @if ($can('rooms.view') && $sidebarUser?->can('manage-rooms'))
+                    <a href="{{ Route::has('rooms.index') ? route('rooms.index') : '#' }}" data-menu="rooms" class="{{ ($activeNav === 'rooms' || request()->routeIs('rooms.*')) ? $activeClass : $linkClass }}">Ruangan</a>
                 @endif
                 @if ($can('categories.view') && $sidebarUser?->can('manage-categories'))
                     <a href="{{ route('categories.index') }}" class="{{ request()->routeIs('categories.*') ? $activeClass : $linkClass }}">Kategori Infrastruktur</a>

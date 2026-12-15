@@ -447,6 +447,38 @@ class BuildingTest extends TestCase
         $this->actingAs($pelapor)->get(route('dashboard'))->assertOk()->assertDontSee(route('buildings.index'));
     }
 
+    public function test_admin_without_view_permission_redirects_to_accessible_pages_after_mutations(): void
+    {
+        $admin = $this->makeUser();
+        $admin->role->permissions()->detach(Permission::where('kode', 'buildings.view')->value('id_hak_akses'));
+
+        $createResponse = $this->actingAs($admin)->post(route('buildings.store'), [
+            'kode_gedung' => 'NO-VIEW-1',
+            'nama_gedung' => 'Gedung Tanpa View',
+        ]);
+        $createResponse->assertRedirect(route('buildings.create'));
+        $this->followRedirects($createResponse)->assertOk()->assertSee('Gedung berhasil ditambahkan.');
+
+        $building = Building::where('kode_gedung', 'NO-VIEW-1')->firstOrFail();
+
+        $updateResponse = $this->actingAs($admin)->put(route('buildings.update', $building), [
+            'kode_gedung' => 'NO-VIEW-1',
+            'nama_gedung' => 'Gedung Tanpa View Diperbarui',
+        ]);
+        $updateResponse->assertRedirect(route('buildings.edit', $building));
+        $this->followRedirects($updateResponse)->assertOk()->assertSee('Gedung berhasil diperbarui.');
+
+        $blockedBuilding = $this->makeBuilding(['kode_gedung' => 'LOCK-NV', 'nama_gedung' => 'Gedung Berisi Ruang']);
+        Room::create(['id_gedung' => $blockedBuilding->id_gedung, 'kode_ruangan' => 'R1', 'nama_ruangan' => 'Ruang 1']);
+        $blockedDelete = $this->actingAs($admin)->delete(route('buildings.destroy', $blockedBuilding));
+        $blockedDelete->assertRedirect(route('dashboard'));
+        $this->followRedirects($blockedDelete)->assertOk()->assertSee('Gedung tidak dapat dihapus karena masih memiliki ruangan.');
+
+        $deleteResponse = $this->actingAs($admin)->delete(route('buildings.destroy', $building));
+        $deleteResponse->assertRedirect(route('dashboard'));
+        $this->followRedirects($deleteResponse)->assertOk()->assertSee('Gedung berhasil dihapus.');
+    }
+
     private function makeBuilding(array $attributes = []): Building
     {
         return Building::create(array_merge([

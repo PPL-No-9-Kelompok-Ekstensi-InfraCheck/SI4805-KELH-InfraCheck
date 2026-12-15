@@ -565,6 +565,41 @@ class RoomTest extends TestCase
         $this->actingAs($pelapor)->get(route('dashboard'))->assertOk()->assertDontSee(route('rooms.index'));
     }
 
+    public function test_admin_without_view_permission_redirects_to_accessible_pages_after_mutations(): void
+    {
+        $building = $this->makeBuilding();
+        $admin = $this->makeUser();
+        $admin->role->permissions()->detach(Permission::where('kode', 'rooms.view')->value('id_hak_akses'));
+
+        $createResponse = $this->actingAs($admin)->post(route('rooms.store'), [
+            'id_gedung' => $building->id_gedung,
+            'kode_ruangan' => 'NV.01',
+            'nama_ruangan' => 'Ruangan Tanpa View',
+        ]);
+        $createResponse->assertRedirect(route('rooms.create'));
+        $this->followRedirects($createResponse)->assertOk()->assertSee('Ruangan berhasil ditambahkan.');
+
+        $room = Room::where('kode_ruangan', 'NV.01')->firstOrFail();
+
+        $updateResponse = $this->actingAs($admin)->put(route('rooms.update', $room), [
+            'id_gedung' => $building->id_gedung,
+            'kode_ruangan' => 'NV.01',
+            'nama_ruangan' => 'Ruangan Tanpa View Diperbarui',
+        ]);
+        $updateResponse->assertRedirect(route('rooms.edit', $room));
+        $this->followRedirects($updateResponse)->assertOk()->assertSee('Ruangan berhasil diperbarui.');
+
+        $blockedRoom = $this->makeRoom($building, ['kode_ruangan' => 'NV.LOCK']);
+        $this->makeDevice($blockedRoom);
+        $blockedDelete = $this->actingAs($admin)->delete(route('rooms.destroy', $blockedRoom));
+        $blockedDelete->assertRedirect(route('dashboard'));
+        $this->followRedirects($blockedDelete)->assertOk()->assertSee('Ruangan tidak dapat dihapus karena masih direferensikan perangkat atau laporan.');
+
+        $deleteResponse = $this->actingAs($admin)->delete(route('rooms.destroy', $room));
+        $deleteResponse->assertRedirect(route('dashboard'));
+        $this->followRedirects($deleteResponse)->assertOk()->assertSee('Ruangan berhasil dihapus.');
+    }
+
     private function makeBuilding(array $attributes = []): Building
     {
         return Building::create(array_merge(['kode_gedung' => 'GKB-1', 'nama_gedung' => 'Gedung Kuliah Bersama'], $attributes));

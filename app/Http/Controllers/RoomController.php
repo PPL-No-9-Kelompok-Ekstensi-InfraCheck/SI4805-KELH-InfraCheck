@@ -88,7 +88,8 @@ class RoomController extends Controller
             throw $exception;
         }
 
-        return to_route('rooms.index')->with('success', 'Ruangan berhasil ditambahkan.');
+        return $this->redirectAfterMutation($request, 'rooms.create')
+            ->with('success', 'Ruangan berhasil ditambahkan.');
     }
 
     /**
@@ -118,13 +119,14 @@ class RoomController extends Controller
             throw $exception;
         }
 
-        return to_route('rooms.index')->with('success', 'Ruangan berhasil diperbarui.');
+        return $this->redirectAfterMutation($request, 'rooms.edit', [$room])
+            ->with('success', 'Ruangan berhasil diperbarui.');
     }
 
     /**
      * Menghapus ruangan apabila tidak lagi direferensikan oleh perangkat maupun laporan.
      */
-    public function destroy(Room $room): RedirectResponse
+    public function destroy(Request $request, Room $room): RedirectResponse
     {
         $deleted = DB::transaction(function () use ($room): bool {
             // Kunci baris induk sebelum memeriksa relasi agar insert FK bersamaan menunggu.
@@ -138,10 +140,26 @@ class RoomController extends Controller
         });
 
         if (! $deleted) {
-            return to_route('rooms.index')->with('error', 'Ruangan tidak dapat dihapus karena masih direferensikan perangkat atau laporan.');
+            return $this->redirectAfterMutation($request, 'dashboard')
+                ->with('error', 'Ruangan tidak dapat dihapus karena masih direferensikan perangkat atau laporan.');
         }
 
-        return to_route('rooms.index')->with('success', 'Ruangan berhasil dihapus.');
+        return $this->redirectAfterMutation($request, 'dashboard')
+            ->with('success', 'Ruangan berhasil dihapus.');
+    }
+
+    /**
+     * Menentukan tujuan redirect yang boleh diakses pengguna setelah operasi mutasi.
+     *
+     * @param  array<int, mixed>  $fallbackParams
+     */
+    private function redirectAfterMutation(Request $request, string $fallbackRoute, array $fallbackParams = []): RedirectResponse
+    {
+        if ($request->user()?->hasPermission('rooms.view')) {
+            return to_route('rooms.index');
+        }
+
+        return to_route($fallbackRoute, $fallbackParams);
     }
 
     /**

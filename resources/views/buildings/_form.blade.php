@@ -33,5 +33,5 @@
 <p class="text-xs text-slate-500">Kode gedung harus unik. Kode dan nama gedung maksimal 255 karakter.</p>
 <div class="flex items-center gap-3 border-t border-slate-100 pt-5">
     <button type="submit" class="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">Simpan</button>
-    <a href="{{ route('buildings.index') }}" class="rounded-lg border border-slate-300 px-5 py-2.5 text-sm hover:bg-slate-50">Batal</a>
+    <a href="{{ auth()->user()?->hasPermission('buildings.view') ? route('buildings.index') : route('dashboard') }}" class="rounded-lg border border-slate-300 px-5 py-2.5 text-sm hover:bg-slate-50">Batal</a>
 </div>

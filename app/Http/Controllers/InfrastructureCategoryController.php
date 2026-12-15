@@ -56,7 +56,8 @@ class InfrastructureCategoryController extends Controller
             ]);
         }
 
-        return to_route('categories.index')->with('success', 'Kategori infrastruktur berhasil ditambahkan.');
+        return $this->redirectAfterMutation($request, 'categories.create')
+            ->with('success', 'Kategori infrastruktur berhasil ditambahkan.');
     }
 
     public function edit(InfrastructureCategory $category): View
@@ -74,10 +75,11 @@ class InfrastructureCategoryController extends Controller
             ]);
         }
 
-        return to_route('categories.index')->with('success', 'Kategori infrastruktur berhasil diperbarui.');
+        return $this->redirectAfterMutation($request, 'categories.edit', [$category])
+            ->with('success', 'Kategori infrastruktur berhasil diperbarui.');
     }
 
-    public function destroy(InfrastructureCategory $category): RedirectResponse
+    public function destroy(Request $request, InfrastructureCategory $category): RedirectResponse
     {
         $deleted = DB::transaction(function () use ($category): bool {
             // Kunci induk agar insert FK bersamaan menunggu sebelum pemeriksaan relasi.
@@ -91,9 +93,25 @@ class InfrastructureCategoryController extends Controller
         });
 
         if (! $deleted) {
-            return to_route('categories.index')->with('error', 'Kategori tidak dapat dihapus karena masih digunakan oleh jenis perangkat.');
+            return $this->redirectAfterMutation($request, 'dashboard')
+                ->with('error', 'Kategori tidak dapat dihapus karena masih digunakan oleh jenis perangkat.');
         }
 
-        return to_route('categories.index')->with('success', 'Kategori infrastruktur berhasil dihapus.');
+        return $this->redirectAfterMutation($request, 'dashboard')
+            ->with('success', 'Kategori infrastruktur berhasil dihapus.');
+    }
+
+    /**
+     * Menentukan tujuan redirect yang boleh diakses pengguna setelah operasi mutasi.
+     *
+     * @param  array<int, mixed>  $fallbackParams
+     */
+    private function redirectAfterMutation(Request $request, string $fallbackRoute, array $fallbackParams = []): RedirectResponse
+    {
+        if ($request->user()?->hasPermission('categories.view')) {
+            return to_route('categories.index');
+        }
+
+        return to_route($fallbackRoute, $fallbackParams);
     }
 }

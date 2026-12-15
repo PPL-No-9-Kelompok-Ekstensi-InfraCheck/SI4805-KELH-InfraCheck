@@ -65,7 +65,8 @@ class BuildingController extends Controller
             ]);
         }
 
-        return to_route('buildings.index')->with('success', 'Gedung berhasil ditambahkan.');
+        return $this->redirectAfterMutation($request, 'buildings.create')
+            ->with('success', 'Gedung berhasil ditambahkan.');
     }
 
     /**
@@ -89,13 +90,14 @@ class BuildingController extends Controller
             ]);
         }
 
-        return to_route('buildings.index')->with('success', 'Gedung berhasil diperbarui.');
+        return $this->redirectAfterMutation($request, 'buildings.edit', [$building])
+            ->with('success', 'Gedung berhasil diperbarui.');
     }
 
     /**
      * Menghapus gedung apabila belum memiliki relasi ruangan.
      */
-    public function destroy(Building $building): RedirectResponse
+    public function destroy(Request $request, Building $building): RedirectResponse
     {
         $deleted = DB::transaction(function () use ($building): bool {
             // Kunci baris induk sebelum memeriksa ruangan agar insert FK bersamaan menunggu.
@@ -109,9 +111,25 @@ class BuildingController extends Controller
         });
 
         if (! $deleted) {
-            return to_route('buildings.index')->with('error', 'Gedung tidak dapat dihapus karena masih memiliki ruangan.');
+            return $this->redirectAfterMutation($request, 'dashboard')
+                ->with('error', 'Gedung tidak dapat dihapus karena masih memiliki ruangan.');
         }
 
-        return to_route('buildings.index')->with('success', 'Gedung berhasil dihapus.');
+        return $this->redirectAfterMutation($request, 'dashboard')
+            ->with('success', 'Gedung berhasil dihapus.');
+    }
+
+    /**
+     * Menentukan tujuan redirect yang boleh diakses pengguna setelah operasi mutasi.
+     *
+     * @param  array<int, mixed>  $fallbackParams
+     */
+    private function redirectAfterMutation(Request $request, string $fallbackRoute, array $fallbackParams = []): RedirectResponse
+    {
+        if ($request->user()?->hasPermission('buildings.view')) {
+            return to_route('buildings.index');
+        }
+
+        return to_route($fallbackRoute, $fallbackParams);
     }
 }

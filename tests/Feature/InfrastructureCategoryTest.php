@@ -433,6 +433,36 @@ class InfrastructureCategoryTest extends TestCase
         $this->assertSame(1, $response->viewData('categories')->total());
     }
 
+    public function test_admin_without_view_permission_redirects_to_accessible_pages_after_mutations(): void
+    {
+        $admin = $this->makeUser();
+        $admin->role->permissions()->detach(Permission::where('kode', 'categories.view')->value('id_hak_akses'));
+
+        $createResponse = $this->actingAs($admin)->post(route('categories.store'), [
+            'nama_kategori' => 'Kategori Tanpa View',
+        ]);
+        $createResponse->assertRedirect(route('categories.create'));
+        $this->followRedirects($createResponse)->assertOk()->assertSee('Kategori infrastruktur berhasil ditambahkan.');
+
+        $category = InfrastructureCategory::where('nama_kategori', 'Kategori Tanpa View')->firstOrFail();
+
+        $updateResponse = $this->actingAs($admin)->put(route('categories.update', $category), [
+            'nama_kategori' => 'Kategori Tanpa View Diperbarui',
+        ]);
+        $updateResponse->assertRedirect(route('categories.edit', $category));
+        $this->followRedirects($updateResponse)->assertOk()->assertSee('Kategori infrastruktur berhasil diperbarui.');
+
+        $blockedCategory = $this->makeCategory('Kategori Terpakai Tanpa View');
+        DeviceType::create(['id_kategori' => $blockedCategory->getKey(), 'nama_jenis' => 'Router NV']);
+        $blockedDelete = $this->actingAs($admin)->delete(route('categories.destroy', $blockedCategory));
+        $blockedDelete->assertRedirect(route('dashboard'));
+        $this->followRedirects($blockedDelete)->assertOk()->assertSee('Kategori tidak dapat dihapus karena masih digunakan oleh jenis perangkat.');
+
+        $deleteResponse = $this->actingAs($admin)->delete(route('categories.destroy', $category));
+        $deleteResponse->assertRedirect(route('dashboard'));
+        $this->followRedirects($deleteResponse)->assertOk()->assertSee('Kategori infrastruktur berhasil dihapus.');
+    }
+
     private function endpointUrl(string $route, InfrastructureCategory $category): string
     {
         return route($route, in_array($route, ['categories.edit', 'categories.update', 'categories.destroy']) ? [$category] : []);

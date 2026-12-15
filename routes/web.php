@@ -77,11 +77,16 @@ Route::middleware('auth')->group(function () {
         Route::put('/access', [AccessController::class, 'update'])->name('access.update');
     });
 
-    // PBI 4 & 5 - Gedung dan Ruangan
+    // PBI 4 - Gedung (Admin aktif dan hak akses per aksi)
     Route::resource('buildings', BuildingController::class)
         ->except(['show'])
-        ->middleware('can:manage-buildings');
+        ->middleware('can:manage-buildings')
+        ->middlewareFor('index', 'permission:buildings.view')
+        ->middlewareFor(['create', 'store'], 'permission:buildings.create')
+        ->middlewareFor(['edit', 'update'], 'permission:buildings.update')
+        ->middlewareFor('destroy', 'permission:buildings.delete');
 
+    // PBI 5 - Ruangan
     Route::resource('rooms', RoomController::class)
         ->except(['show'])
         ->middleware('can:manage-rooms');

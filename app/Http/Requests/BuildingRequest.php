@@ -9,11 +9,40 @@ use Illuminate\Validation\Rule;
 
 class BuildingRequest extends FormRequest
 {
+    /**
+     * Pastikan pengguna adalah Admin aktif dan memiliki hak akses aksi gedung terkait.
+     */
     public function authorize(): bool
     {
-        return Gate::allows('manage-buildings');
+        return Gate::allows('manage-buildings')
+            && $this->user()?->hasPermission($this->isMethod('post') ? 'buildings.create' : 'buildings.update') === true;
     }
 
+    /**
+     * Normalisasi spasi berlebih pada input string sebelum validasi unik dijalankan.
+     */
+    protected function prepareForValidation(): void
+    {
+        $normalized = [];
+
+        foreach (['kode_gedung', 'nama_gedung'] as $field) {
+            $value = $this->input($field);
+
+            if (is_string($value)) {
+                $normalized[$field] = preg_replace('/\s+/u', ' ', trim($value)) ?? '';
+            }
+        }
+
+        if ($normalized !== []) {
+            $this->merge($normalized);
+        }
+    }
+
+    /**
+     * Aturan validasi tambah dan ubah data gedung.
+     *
+     * @return array<string, mixed>
+     */
     public function rules(): array
     {
         $uniqueCode = Rule::unique('buildings', 'kode_gedung');
@@ -24,11 +53,16 @@ class BuildingRequest extends FormRequest
         }
 
         return [
-            'kode_gedung' => ['required', 'string', 'max:255', $uniqueCode],
-            'nama_gedung' => ['required', 'string', 'max:255'],
+            'kode_gedung' => ['bail', 'required', 'string', 'max:255', $uniqueCode],
+            'nama_gedung' => ['bail', 'required', 'string', 'max:255'],
         ];
     }
 
+    /**
+     * Pesan validasi dalam Bahasa Indonesia.
+     *
+     * @return array<string, string>
+     */
     public function messages(): array
     {
         return [

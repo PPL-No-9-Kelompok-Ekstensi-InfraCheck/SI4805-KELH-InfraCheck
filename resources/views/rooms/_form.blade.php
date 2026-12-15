@@ -49,7 +49,7 @@
         <p id="nama_ruangan-error" class="mt-1.5 text-sm text-red-700" role="alert">{{ $message }}</p>
     @enderror
 </div>
-<p class="text-xs text-slate-500">Pilih gedung yang tersedia. Kode dan nama ruangan maksimal 255 karakter.</p>
+<p class="text-xs text-slate-500">Pilih gedung yang tersedia. Kode ruangan harus unik dalam satu gedung, dan kode/nama maksimal 255 karakter.</p>
 <div class="flex items-center gap-3 border-t border-slate-100 pt-5">
     <button type="submit" @disabled($buildings->isEmpty()) class="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">Simpan</button>
     <a href="{{ auth()->user()?->hasPermission('rooms.view') ? route('rooms.index') : route('dashboard') }}" class="rounded-lg border border-slate-300 px-5 py-2.5 text-sm hover:bg-slate-50">Batal</a>

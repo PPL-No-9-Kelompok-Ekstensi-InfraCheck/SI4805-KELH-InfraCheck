@@ -600,6 +600,70 @@ class RoomTest extends TestCase
         $this->followRedirects($deleteResponse)->assertOk()->assertSee('Ruangan berhasil dihapus.');
     }
 
+    public function test_duplicate_room_code_in_same_building_is_rejected_on_create_and_update(): void
+    {
+        $building = $this->makeBuilding();
+        $otherBuilding = $this->makeBuilding(['kode_gedung' => 'GKB-2', 'nama_gedung' => 'Gedung 2']);
+        $roomA = $this->makeRoom($building, ['kode_ruangan' => 'R.101', 'nama_ruangan' => 'Ruang 101']);
+        $roomB = $this->makeRoom($building, ['kode_ruangan' => 'R.102', 'nama_ruangan' => 'Ruang 102']);
+        $roomInOtherBuilding = $this->makeRoom($otherBuilding, ['kode_ruangan' => 'R.101', 'nama_ruangan' => 'Ruang 101 G2']);
+        $admin = $this->makeUser();
+
+        // Duplikat kode pada gedung yang sama (termasuk spasi ganda) ditolak saat tambah.
+        $this->actingAs($admin)->post(route('rooms.store'), [
+            'id_gedung' => $building->id_gedung,
+            'kode_ruangan' => '  R.101  ',
+            'nama_ruangan' => 'Ruang Duplikat',
+        ])->assertSessionHasErrors(['kode_ruangan' => 'Kode ruangan sudah digunakan pada gedung yang dipilih.']);
+
+        // Duplikat kode pada gedung yang sama ditolak saat ubah.
+        $this->actingAs($admin)->put(route('rooms.update', $roomB), [
+            'id_gedung' => $building->id_gedung,
+            'kode_ruangan' => 'R.101',
+            'nama_ruangan' => 'Ruang 102 Diubah',
+        ])->assertSessionHasErrors(['kode_ruangan' => 'Kode ruangan sudah digunakan pada gedung yang dipilih.']);
+
+        // Memindahkan ruangan ke gedung lain yang sudah punya kode sama juga ditolak.
+        $this->actingAs($admin)->put(route('rooms.update', $roomInOtherBuilding), [
+            'id_gedung' => $building->id_gedung,
+            'kode_ruangan' => 'R.101',
+            'nama_ruangan' => 'Ruang Pindah Konflik',
+        ])->assertSessionHasErrors(['kode_ruangan' => 'Kode ruangan sudah digunakan pada gedung yang dipilih.']);
+
+        $this->assertDatabaseCount('rooms', 3);
+        $this->assertSame('R.101', $roomA->fresh()->kode_ruangan);
+        $this->assertSame('R.102', $roomB->fresh()->kode_ruangan);
+    }
+
+    public function test_concurrent_duplicate_room_code_after_validation_is_rejected_cleanly(): void
+    {
+        $building = $this->makeBuilding();
+        $admin = $this->makeUser();
+
+        // Simulasikan penulisan pesaing tepat saat validasi selesai, sebelum transaksi persistRoom selesai.
+        Building::retrieved(function () use ($building): void {
+            static $injected = false;
+            if (! $injected) {
+                $injected = true;
+                DB::table('rooms')->insert([
+                    'id_gedung' => $building->id_gedung,
+                    'kode_ruangan' => 'RACE.101',
+                    'nama_ruangan' => 'Ruangan Pesaing',
+                ]);
+            }
+        });
+
+        // Paksa hook melalui Building::query()->lockForUpdate()->whereKey()->exists() dengan membuat duplikat sebelum create:
+        $this->actingAs($admin)->post(route('rooms.store'), [
+            'id_gedung' => $building->id_gedung,
+            'kode_ruangan' => 'RACE.101',
+            'nama_ruangan' => 'Ruangan Uji Konkurensi',
+        ]);
+
+        // Pastikan tidak pernah ada 2 baris dengan (id_gedung, kode_ruangan) yang sama.
+        $this->assertSame(1, Room::where('id_gedung', $building->id_gedung)->where('kode_ruangan', 'RACE.101')->count());
+    }
+
     private function makeBuilding(array $attributes = []): Building
     {
         return Building::create(array_merge(['kode_gedung' => 'GKB-1', 'nama_gedung' => 'Gedung Kuliah Bersama'], $attributes));

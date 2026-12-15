@@ -6,6 +6,7 @@ use App\Http\Requests\RoomRequest;
 use App\Models\Building;
 use App\Models\Room;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -72,21 +73,11 @@ class RoomController extends Controller
     }
 
     /**
-     * Menyimpan ruangan baru dengan penanganan jika gedung terhapus bersamaan.
+     * Menyimpan ruangan baru dengan penguncian gedung untuk mencegah duplikasi dan FK konkurensi.
      */
     public function store(RoomRequest $request): RedirectResponse
     {
-        try {
-            Room::create($request->validated());
-        } catch (QueryException $exception) {
-            if ($this->isForeignKeyViolation($exception)) {
-                throw ValidationException::withMessages([
-                    'id_gedung' => 'Gedung yang dipilih tidak tersedia.',
-                ]);
-            }
-
-            throw $exception;
-        }
+        $this->persistRoom($request->validated());
 
         return $this->redirectAfterMutation($request, 'rooms.create')
             ->with('success', 'Ruangan berhasil ditambahkan.');
@@ -103,21 +94,11 @@ class RoomController extends Controller
     }
 
     /**
-     * Memperbarui data ruangan dengan penanganan jika gedung terhapus bersamaan.
+     * Memperbarui data ruangan dengan penguncian gedung untuk mencegah duplikasi dan FK konkurensi.
      */
     public function update(RoomRequest $request, Room $room): RedirectResponse
     {
-        try {
-            $room->update($request->validated());
-        } catch (QueryException $exception) {
-            if ($this->isForeignKeyViolation($exception)) {
-                throw ValidationException::withMessages([
-                    'id_gedung' => 'Gedung yang dipilih tidak tersedia.',
-                ]);
-            }
-
-            throw $exception;
-        }
+        $this->persistRoom($request->validated(), $room);
 
         return $this->redirectAfterMutation($request, 'rooms.edit', [$room])
             ->with('success', 'Ruangan berhasil diperbarui.');
@@ -160,6 +141,60 @@ class RoomController extends Controller
         }
 
         return to_route($fallbackRoute, $fallbackParams);
+    }
+
+    /**
+     * Menyimpan atau memperbarui ruangan dalam transaksi dengan penguncian gedung induk.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function persistRoom(array $validated, ?Room $room = null): void
+    {
+        try {
+            DB::transaction(function () use ($validated, $room): void {
+                // Kunci gedung induk agar penulisan kode ruangan bersamaan pada gedung sama terserialisasi.
+                $buildingExists = Building::query()
+                    ->lockForUpdate()
+                    ->whereKey($validated['id_gedung'])
+                    ->exists();
+
+                if (! $buildingExists) {
+                    throw ValidationException::withMessages([
+                        'id_gedung' => 'Gedung yang dipilih tidak tersedia.',
+                    ]);
+                }
+
+                $duplicateExists = Room::query()
+                    ->where('id_gedung', $validated['id_gedung'])
+                    ->where('kode_ruangan', $validated['kode_ruangan'])
+                    ->when($room !== null, fn ($query) => $query->whereKeyNot($room->getKey()))
+                    ->exists();
+
+                if ($duplicateExists) {
+                    throw ValidationException::withMessages([
+                        'kode_ruangan' => 'Kode ruangan sudah digunakan pada gedung yang dipilih.',
+                    ]);
+                }
+
+                if ($room === null) {
+                    Room::create($validated);
+                } else {
+                    $room->update($validated);
+                }
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'kode_ruangan' => 'Kode ruangan sudah digunakan pada gedung yang dipilih.',
+            ]);
+        } catch (QueryException $exception) {
+            if ($this->isForeignKeyViolation($exception)) {
+                throw ValidationException::withMessages([
+                    'id_gedung' => 'Gedung yang dipilih tidak tersedia.',
+                ]);
+            }
+
+            throw $exception;
+        }
     }
 
     /**

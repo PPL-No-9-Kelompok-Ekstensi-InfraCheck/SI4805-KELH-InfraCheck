@@ -41,8 +41,8 @@
                         MASTER DATA
                     </p>
                 </div>
-                @if ($can('buildings.view'))
-                    <a href="{{ Route::has('buildings.index') ? route('buildings.index') : '#' }}" class="{{ ($activeNav === 'buildings' || request()->routeIs('buildings.*')) ? $activeClass : $linkClass }}">Gedung</a>
+                @if ($can('buildings.view') && $sidebarUser?->can('manage-buildings'))
+                    <a href="{{ Route::has('buildings.index') ? route('buildings.index') : '#' }}" data-menu="buildings" class="{{ ($activeNav === 'buildings' || request()->routeIs('buildings.*')) ? $activeClass : $linkClass }}">Gedung</a>
                 @endif
                 @if ($can('rooms.view'))
                     <a href="{{ Route::has('rooms.index') ? route('rooms.index') : '#' }}" class="{{ ($activeNav === 'rooms' || request()->routeIs('rooms.*')) ? $activeClass : $linkClass }}">Ruangan</a>

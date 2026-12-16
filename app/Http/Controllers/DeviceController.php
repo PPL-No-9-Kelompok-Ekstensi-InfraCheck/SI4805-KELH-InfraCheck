@@ -20,6 +20,30 @@ class DeviceController extends Controller
         return view('devices.index', compact('devices'));
     }
 
+    public function show(Request $request, Device $device)
+    {
+        $device->load(['deviceType.category', 'room.building']);
+        $user = $request->user();
+
+        $history = $device->reports();
+
+        if (! $user->hasRole(['Admin', 'Pimpinan'])) {
+            $history->where('id_pelapor', $user->id_pengguna);
+        }
+
+        $activeReportCount = (clone $history)
+            ->whereDoesntHave('status', fn ($query) => $query->whereIn('nama_status', ['Selesai', 'Ditolak', 'Dibatalkan']))
+            ->count();
+
+        $reports = $history
+            ->with(['status', 'reporter'])
+            ->orderByDesc('waktu_laporan')
+            ->orderByDesc('id_laporan')
+            ->paginate(10);
+
+        return view('devices.show', compact('device', 'reports', 'activeReportCount'));
+    }
+
     public function create()
     {
         return view('devices.create', $this->formData());

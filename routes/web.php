@@ -88,8 +88,15 @@ Route::middleware('auth')->group(function () {
     // PBI 7 & 8 - Jenis Perangkat dan Perangkat (Admin)
     Route::middleware('role:Admin')->group(function () {
         Route::resource('device-types', DeviceTypeController::class)->except('show');
-        Route::resource('devices', DeviceController::class)->except('show');
+        Route::resource('devices', DeviceController::class)
+            ->except(['index', 'show'])
+            ->middleware('permission:devices.view');
     });
+
+    // PBI 9 - Akses baca daftar dan detail perangkat
+    Route::resource('devices', DeviceController::class)
+        ->only(['index', 'show'])
+        ->middleware('permission:devices.view');
 
     // PBI 10 & 11 - Pembuatan dan Pemantauan Laporan Kerusakan (Pelapor)
     Route::get('/laporan/buat', [ReportController::class, 'create'])->name('reports.create');

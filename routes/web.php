@@ -9,6 +9,7 @@ use App\Http\Controllers\BuildingController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeviceController;
 use App\Http\Controllers\DeviceTypeController;
+use App\Http\Controllers\InfrastructureCategoryController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RepairProgressController;
 use App\Http\Controllers\RepairScheduleController;
@@ -77,14 +78,32 @@ Route::middleware('auth')->group(function () {
         Route::put('/access', [AccessController::class, 'update'])->name('access.update');
     });
 
-    // PBI 4 & 5 - Gedung dan Ruangan
+    // PBI 4 - Gedung (Admin aktif dan hak akses per aksi)
     Route::resource('buildings', BuildingController::class)
         ->except(['show'])
-        ->middleware('can:manage-buildings');
+        ->middleware('can:manage-buildings')
+        ->middlewareFor('index', 'permission:buildings.view')
+        ->middlewareFor(['create', 'store'], 'permission:buildings.create')
+        ->middlewareFor(['edit', 'update'], 'permission:buildings.update')
+        ->middlewareFor('destroy', 'permission:buildings.delete');
 
+    // PBI 5 - Ruangan (Admin aktif dan hak akses per aksi)
     Route::resource('rooms', RoomController::class)
         ->except(['show'])
-        ->middleware('can:manage-rooms');
+        ->middleware('can:manage-rooms')
+        ->middlewareFor('index', 'permission:rooms.view')
+        ->middlewareFor(['create', 'store'], 'permission:rooms.create')
+        ->middlewareFor(['edit', 'update'], 'permission:rooms.update')
+        ->middlewareFor('destroy', 'permission:rooms.delete');
+
+    // PBI 6 - Kategori Infrastruktur (Admin aktif dan hak akses per aksi)
+    Route::resource('categories', InfrastructureCategoryController::class)
+        ->except(['show'])
+        ->middleware('can:manage-categories')
+        ->middlewareFor('index', 'permission:categories.view')
+        ->middlewareFor(['create', 'store'], 'permission:categories.create')
+        ->middlewareFor(['edit', 'update'], 'permission:categories.update')
+        ->middlewareFor('destroy', 'permission:categories.delete');
 
     // PBI 7 & 8 - Jenis Perangkat dan Perangkat (Admin)
     Route::middleware('role:Admin')->group(function () {

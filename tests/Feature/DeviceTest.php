@@ -6,6 +6,7 @@ use Tests\TestCase;
 use App\Models\User;
 use App\Models\Device;
 use App\Models\DeviceType;
+use App\Models\Permission;
 use App\Models\Room;
 use App\Models\Report;
 use App\Models\ReportStatus;
@@ -13,7 +14,6 @@ use App\Models\UrgencyLevel;
 use App\Models\Priority;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 use Database\Seeders\DatabaseSeeder;
 
 class DeviceTest extends TestCase
@@ -224,6 +224,7 @@ class DeviceTest extends TestCase
         $device = Device::firstOrFail();
 
         $this->actingAs($user)->get(route('devices.index'))->assertForbidden();
+        $this->actingAs($user)->get(route('devices.show', $device))->assertForbidden();
         $this->actingAs($user)->get(route('devices.create'))->assertForbidden();
         $this->actingAs($user)->get(route('devices.edit', $device))->assertForbidden();
     }
@@ -279,15 +280,154 @@ class DeviceTest extends TestCase
             ->assertDontSee(route('devices.index'));
     }
 
-    public function test_route_show_tidak_tersedia(): void
+    public function test_show_menampilkan_detail_perangkat(): void
+    {
+        $device = Device::firstOrFail();
+        $device->load(['deviceType.category', 'room.building']);
+
+        $response = $this->actingAs($this->admin())->get(route('devices.show', $device));
+
+        $response->assertOk();
+        $response->assertSee('Detail Perangkat');
+        $response->assertSee($device->kode_aset);
+        $response->assertSee($device->nama_perangkat);
+        $response->assertSee($device->jenis_label);
+        $response->assertSee($device->kategori_label);
+        $response->assertSee($device->lokasi_label);
+        $response->assertSee($device->gedung_label);
+        $response->assertSee($device->kondisi->label());
+    }
+
+    public function test_show_menampilkan_laporan_kerusakan_terkait(): void
+    {
+        $device = Device::firstOrFail();
+        $pelapor = User::where('email', 'pelapor@infracheck.ac.id')->first();
+
+        $report = Report::create([
+            'id_pelapor'           => $pelapor->id_pengguna,
+            'id_perangkat'         => $device->id_perangkat,
+            'id_ruangan'           => $device->id_ruangan,
+            'id_status'            => ReportStatus::first()->id_status,
+            'id_urgensi'           => UrgencyLevel::first()->id_urgensi,
+            'id_prioritas'         => Priority::first()->id_prioritas,
+            'deskripsi_kerusakan'  => 'Lampu indikator mati',
+            'waktu_laporan'        => now(),
+        ]);
+
+        $response = $this->actingAs($this->admin())->get(route('devices.show', $device));
+
+        $response->assertOk();
+        $response->assertSee('Laporan Kerusakan Terkait');
+        $response->assertSee($report->nomor_laporan);
+        $response->assertSee($pelapor->nama);
+    }
+
+    public function test_show_menampilkan_pesan_kosong_bila_tidak_ada_laporan(): void
+    {
+        $device = Device::create($this->payload(['kode_aset' => 'AST-TANPA-LAPORAN']));
+
+        $response = $this->actingAs($this->admin())->get(route('devices.show', $device));
+
+        $response->assertOk();
+        $response->assertSee('Belum ada laporan kerusakan untuk perangkat ini.');
+    }
+
+    public function test_show_hanya_menampilkan_laporan_sendiri_untuk_pelapor_dengan_hak_lihat_perangkat(): void
+    {
+        $device = Device::create($this->payload(['kode_aset' => 'AST-RIWAYAT-TERBATAS']));
+        $pelapor = User::where('email', 'pelapor@infracheck.ac.id')->firstOrFail();
+        $pelapor->role->permissions()->attach(Permission::where('kode', 'devices.view')->firstOrFail());
+        $pelaporLain = User::where('email', 'teknisi@infracheck.ac.id')->firstOrFail();
+        $data = [
+            'id_ruangan'          => $device->id_ruangan,
+            'id_status'           => ReportStatus::firstOrFail()->id_status,
+            'id_urgensi'          => UrgencyLevel::firstOrFail()->id_urgensi,
+            'deskripsi_kerusakan' => 'Lampu indikator mati',
+            'waktu_laporan'       => now(),
+        ];
+        $laporanSendiri = $device->reports()->create(['id_pelapor' => $pelapor->id_pengguna] + $data);
+        $laporanLain = $device->reports()->create(['id_pelapor' => $pelaporLain->id_pengguna] + $data);
+
+        $this->actingAs($pelapor->fresh())
+            ->get(route('devices.show', $device))
+            ->assertOk()
+            ->assertSee($laporanSendiri->nomor_laporan)
+            ->assertDontSee($laporanLain->nomor_laporan)
+            ->assertDontSee($pelaporLain->nama);
+    }
+
+    public function test_show_mengembalikan_404_untuk_perangkat_tidak_ada(): void
+    {
+        $response = $this->actingAs($this->admin())->get('/devices/999999');
+
+        $response->assertNotFound();
+    }
+
+    public function test_show_membagi_riwayat_tanpa_mengubah_total_dan_jumlah_aktif(): void
+    {
+        $device = Device::create($this->payload(['kode_aset' => 'AST-RIWAYAT-HALAMAN']));
+        $statusAktif = ReportStatus::where('nama_status', 'Menunggu Verifikasi')->firstOrFail();
+        $statusSelesai = ReportStatus::where('nama_status', 'Selesai')->firstOrFail();
+        $data = [
+            'id_pelapor'          => User::where('email', 'pelapor@infracheck.ac.id')->firstOrFail()->id_pengguna,
+            'id_ruangan'          => $device->id_ruangan,
+            'id_urgensi'          => UrgencyLevel::firstOrFail()->id_urgensi,
+            'deskripsi_kerusakan' => 'Lampu indikator mati',
+            'waktu_laporan'       => now(),
+        ];
+
+        $laporanTerlama = $device->reports()->create(['id_status' => $statusSelesai->id_status] + $data);
+        for ($i = 0; $i < 10; $i++) {
+            $device->reports()->create(['id_status' => $statusAktif->id_status] + $data);
+        }
+
+        $halamanKedua = route('devices.show', [$device, 'page' => 2]);
+
+        $this->actingAs($this->admin())->get(route('devices.show', $device))
+            ->assertOk()
+            ->assertSee($halamanKedua)
+            ->assertDontSee($laporanTerlama->nomor_laporan);
+
+        $this->get($halamanKedua)
+            ->assertOk()
+            ->assertSee($laporanTerlama->nomor_laporan)
+            ->assertViewHas('reports', fn ($reports) => $reports->total() === 11)
+            ->assertViewHas('activeReportCount', 10);
+    }
+
+    public function test_guest_cannot_access_show(): void
     {
         $device = Device::firstOrFail();
 
-        // Route show dihapus; URI yang sama hanya melayani PUT/PATCH dan DELETE.
-        $this->withoutExceptionHandling();
-        $this->expectException(MethodNotAllowedHttpException::class);
+        $this->get(route('devices.show', $device))->assertRedirect(route('login'));
+    }
+
+    public function test_index_menyediakan_tautan_detail(): void
+    {
+        $device = Device::firstOrFail();
 
         $this->actingAs($this->admin())
-            ->get("/devices/{$device->id_perangkat}");
+            ->get(route('devices.index'))
+            ->assertOk()
+            ->assertSee(route('devices.show', $device));
+    }
+
+    public function test_pengguna_dengan_hak_lihat_dapat_bernavigasi_tanpa_aksi_kelola(): void
+    {
+        $device = Device::firstOrFail();
+        $pimpinan = User::where('email', 'pimpinan@infracheck.ac.id')->firstOrFail();
+        $pimpinan->role->permissions()->attach(Permission::where('kode', 'devices.view')->firstOrFail());
+        $this->actingAs($pimpinan->fresh());
+
+        $this->get(route('devices.index'))
+            ->assertOk()
+            ->assertSee(route('devices.show', $device))
+            ->assertDontSee(route('devices.create'))
+            ->assertDontSee(route('devices.edit', $device));
+
+        $this->get(route('devices.show', $device))
+            ->assertOk()
+            ->assertSee(route('devices.index'))
+            ->assertDontSee(route('devices.edit', $device));
     }
 }

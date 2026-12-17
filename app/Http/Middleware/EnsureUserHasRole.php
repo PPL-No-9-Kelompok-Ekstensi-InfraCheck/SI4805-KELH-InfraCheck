@@ -9,16 +9,17 @@ use Symfony\Component\HttpFoundation\Response;
 class EnsureUserHasRole
 {
     /**
-     * Pastikan pengguna yang sudah login memiliki salah satu peran yang diizinkan.
+     * Pastikan pengguna aktif yang sudah login memiliki salah satu peran yang diizinkan.
      */
     public function handle(Request $request, Closure $next, string ...$roles): Response
     {
         $user = $request->user();
-        $role = $user?->role?->nama_peran;
 
-        if (! $user || ! $role || ! in_array($role, $roles, true)) {
-            abort(403, 'Anda tidak memiliki hak akses untuk halaman ini.');
-        }
+        abort_unless(
+            $user !== null && $user->akun_aktif && $user->hasRole($roles),
+            403,
+            'Anda tidak memiliki hak akses untuk halaman ini.'
+        );
 
         return $next($request);
     }

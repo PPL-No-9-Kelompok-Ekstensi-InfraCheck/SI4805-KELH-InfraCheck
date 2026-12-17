@@ -430,4 +430,59 @@ class DeviceTest extends TestCase
             ->assertSee(route('devices.index'))
             ->assertDontSee(route('devices.edit', $device));
     }
+
+    public function test_admin_tanpa_izin_tambah_tidak_dapat_membuat_perangkat(): void
+    {
+        $admin = $this->admin();
+        $admin->role->permissions()->detach(Permission::where('kode', 'devices.create')->value('id_hak_akses'));
+
+        $this->actingAs($admin)->get(route('devices.create'))->assertForbidden();
+        $this->actingAs($admin)
+            ->post(route('devices.store'), $this->payload(['kode_aset' => 'AST-NO-CREATE']))
+            ->assertForbidden();
+
+        $this->assertDatabaseMissing('devices', ['kode_aset' => 'AST-NO-CREATE']);
+    }
+
+    public function test_normalisasi_spasi_kode_aset_dan_tolak_duplikat(): void
+    {
+        $response = $this->actingAs($this->admin())->post(route('devices.store'), $this->payload([
+            'kode_aset' => '  AST   NORM 01  ',
+            'nama_perangkat' => '  Router   Utama  ',
+        ]));
+
+        $response->assertRedirect(route('devices.index'))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('devices', [
+            'kode_aset' => 'AST NORM 01',
+            'nama_perangkat' => 'Router Utama',
+        ]);
+
+        $duplicate = $this->actingAs($this->admin())->post(route('devices.store'), $this->payload([
+            'kode_aset' => 'AST   NORM   01',
+        ]));
+
+        $duplicate->assertSessionHasErrors(['kode_aset' => 'Kode inventaris sudah digunakan perangkat lain.']);
+    }
+
+    public function test_admin_tanpa_hak_lihat_diarahkan_ke_halaman_aksesibel_setelah_mutasi(): void
+    {
+        $admin = $this->admin();
+        $admin->role->permissions()->detach(Permission::where('kode', 'devices.view')->value('id_hak_akses'));
+
+        $store = $this->actingAs($admin)->post(route('devices.store'), $this->payload([
+            'kode_aset' => 'AST-NO-VIEW',
+        ]));
+        $store->assertRedirect(route('devices.create'));
+
+        $device = Device::where('kode_aset', 'AST-NO-VIEW')->firstOrFail();
+
+        $update = $this->actingAs($admin)->put(route('devices.update', $device), $this->payload([
+            'kode_aset' => 'AST-NO-VIEW',
+            'nama_perangkat' => 'Perangkat Tanpa View',
+        ]));
+        $update->assertRedirect(route('devices.edit', $device));
+
+        $delete = $this->actingAs($admin)->delete(route('devices.destroy', $device));
+        $delete->assertRedirect(route('dashboard'));
+    }
 }

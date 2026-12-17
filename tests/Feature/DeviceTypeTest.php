@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\DeviceType;
 use App\Models\InfrastructureCategory;
+use App\Models\Permission;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Database\QueryException;
@@ -97,6 +98,19 @@ class DeviceTypeTest extends TestCase
             'id_jenis' => $type->id_jenis,
             'nama_jenis' => 'Renamed Jenis',
         ]);
+    }
+
+    public function test_update_allows_keeping_own_nama_jenis(): void
+    {
+        $type = DeviceType::firstOrFail();
+
+        $response = $this->actingAs($this->admin())->put(route('device-types.update', $type), [
+            'id_kategori' => $type->id_kategori,
+            'nama_jenis' => $type->nama_jenis,
+        ]);
+
+        $response->assertSessionHasNoErrors();
+        $response->assertRedirect(route('device-types.index'));
     }
 
     public function test_destroy_deletes_unused_type(): void
@@ -226,5 +240,55 @@ class DeviceTypeTest extends TestCase
             'id_kategori' => $type->id_kategori,
             'nama_jenis' => $type->nama_jenis,
         ]);
+    }
+
+    public function test_admin_nonaktif_tidak_dapat_mengelola_jenis_perangkat(): void
+    {
+        $this->admin()->update(['akun_aktif' => false]);
+        $admin = $this->admin();
+        $category = InfrastructureCategory::firstOrFail();
+
+        $this->actingAs($admin)->get(route('device-types.index'))->assertForbidden();
+        $this->actingAs($admin)->post(route('device-types.store'), [
+            'id_kategori' => $category->id_kategori,
+            'nama_jenis' => 'Jenis Nonaktif',
+        ])->assertForbidden();
+
+        $this->assertDatabaseMissing('device_types', ['nama_jenis' => 'Jenis Nonaktif']);
+    }
+
+    public function test_admin_tanpa_izin_tambah_tidak_dapat_membuat_jenis_perangkat(): void
+    {
+        $admin = $this->admin();
+        $admin->role->permissions()->detach(Permission::where('kode', 'device-types.create')->value('id_hak_akses'));
+        $category = InfrastructureCategory::firstOrFail();
+
+        $this->actingAs($admin)->get(route('device-types.create'))->assertForbidden();
+        $this->actingAs($admin)->post(route('device-types.store'), [
+            'id_kategori' => $category->id_kategori,
+            'nama_jenis' => 'Jenis Tanpa Izin',
+        ])->assertForbidden();
+
+        $this->assertDatabaseMissing('device_types', ['nama_jenis' => 'Jenis Tanpa Izin']);
+    }
+
+    public function test_normalisasi_nama_jenis_dan_tolak_duplikat(): void
+    {
+        $category = InfrastructureCategory::firstOrFail();
+
+        $response = $this->actingAs($this->admin())->post(route('device-types.store'), [
+            'id_kategori' => $category->id_kategori,
+            'nama_jenis' => '  Laptop   Pro  ',
+        ]);
+
+        $response->assertRedirect(route('device-types.index'))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('device_types', ['nama_jenis' => 'Laptop Pro']);
+
+        $duplicate = $this->actingAs($this->admin())->post(route('device-types.store'), [
+            'id_kategori' => $category->id_kategori,
+            'nama_jenis' => 'Laptop    Pro',
+        ]);
+
+        $duplicate->assertSessionHasErrors(['nama_jenis' => 'Nama jenis perangkat sudah terdaftar.']);
     }
 }

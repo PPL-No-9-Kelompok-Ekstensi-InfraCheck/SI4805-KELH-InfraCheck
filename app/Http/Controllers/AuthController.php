@@ -35,24 +35,23 @@ class AuthController extends Controller
         $loginInput = trim($request->input('login'));
         $fieldType = filter_var($loginInput, FILTER_VALIDATE_EMAIL) ? 'email' : 'nim_nip';
 
-        $remember = $request->boolean('remember');
-
-        if (Auth::attempt([$fieldType => $loginInput, 'password' => $request->password], $remember)) {
-            // Periksa apakah akun aktif
-            if (!Auth::user()->akun_aktif) {
-                Auth::logout();
-                return back()->withErrors([
-                    'login' => 'Akun Anda sedang dinonaktifkan. Silakan hubungi Unit IT.',
-                ])->onlyInput('login');
-            }
-
-            $request->session()->regenerate();
-            return redirect()->intended(route('dashboard'));
+        if (! Auth::attempt([$fieldType => $loginInput, 'password' => $request->password], $request->boolean('remember'))) {
+            return back()->withErrors([
+                'login' => 'Email/NIM/NIP atau password yang dimasukkan salah.',
+            ])->onlyInput('login');
         }
 
-        return back()->withErrors([
-            'login' => 'Email/NIM/NIP atau password yang dimasukkan salah.',
-        ])->onlyInput('login');
+        if (! Auth::user()->akun_aktif) {
+            Auth::logout();
+
+            return back()->withErrors([
+                'login' => 'Akun Anda sedang dinonaktifkan. Silakan hubungi Unit IT.',
+            ])->onlyInput('login');
+        }
+
+        $request->session()->regenerate();
+
+        return redirect()->intended(route('dashboard'));
     }
 
     /**

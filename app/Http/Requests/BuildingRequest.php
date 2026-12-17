@@ -3,39 +3,17 @@
 namespace App\Http\Requests;
 
 use App\Models\Building;
-use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Facades\Gate;
-use Illuminate\Validation\Rule;
 
-class BuildingRequest extends FormRequest
+class BuildingRequest extends MasterDataRequest
 {
-    /**
-     * Pastikan pengguna adalah Admin aktif dan memiliki hak akses aksi gedung terkait.
-     */
-    public function authorize(): bool
+    protected function moduleKey(): string
     {
-        return Gate::allows('manage-buildings')
-            && $this->user()?->hasPermission($this->isMethod('post') ? 'buildings.create' : 'buildings.update') === true;
+        return 'buildings';
     }
 
-    /**
-     * Normalisasi spasi berlebih pada input string sebelum validasi unik dijalankan.
-     */
-    protected function prepareForValidation(): void
+    protected function normalizableFields(): array
     {
-        $normalized = [];
-
-        foreach (['kode_gedung', 'nama_gedung'] as $field) {
-            $value = $this->input($field);
-
-            if (is_string($value)) {
-                $normalized[$field] = preg_replace('/\s+/u', ' ', trim($value)) ?? '';
-            }
-        }
-
-        if ($normalized !== []) {
-            $this->merge($normalized);
-        }
+        return ['kode_gedung', 'nama_gedung'];
     }
 
     /**
@@ -45,16 +23,11 @@ class BuildingRequest extends FormRequest
      */
     public function rules(): array
     {
-        $uniqueCode = Rule::unique('buildings', 'kode_gedung');
-        $building = $this->route('building');
-
-        if ($building instanceof Building) {
-            $uniqueCode->ignore($building->getKey(), 'id_gedung');
-        }
+        $uniqueCode = $this->uniqueForRouteModel('buildings', 'kode_gedung', 'building', Building::class, 'id_gedung');
 
         return [
-            'kode_gedung' => ['bail', 'required', 'string', 'max:255', $uniqueCode],
-            'nama_gedung' => ['bail', 'required', 'string', 'max:255'],
+            'kode_gedung' => $this->requiredTextRules($uniqueCode),
+            'nama_gedung' => $this->requiredTextRules(),
         ];
     }
 
@@ -65,14 +38,9 @@ class BuildingRequest extends FormRequest
      */
     public function messages(): array
     {
-        return [
-            'kode_gedung.required' => 'Kode gedung wajib diisi.',
-            'kode_gedung.string' => 'Kode gedung harus berupa teks.',
-            'kode_gedung.max' => 'Kode gedung maksimal 255 karakter.',
-            'kode_gedung.unique' => 'Kode gedung sudah digunakan.',
-            'nama_gedung.required' => 'Nama gedung wajib diisi.',
-            'nama_gedung.string' => 'Nama gedung harus berupa teks.',
-            'nama_gedung.max' => 'Nama gedung maksimal 255 karakter.',
-        ];
+        return array_merge(
+            $this->textFieldMessages('kode_gedung', 'Kode gedung', 'Kode gedung sudah digunakan.'),
+            $this->textFieldMessages('nama_gedung', 'Nama gedung'),
+        );
     }
 }

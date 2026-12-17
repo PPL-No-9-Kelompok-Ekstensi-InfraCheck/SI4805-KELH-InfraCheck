@@ -3,39 +3,18 @@
 namespace App\Http\Requests;
 
 use App\Models\Room;
-use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
-class RoomRequest extends FormRequest
+class RoomRequest extends MasterDataRequest
 {
-    /**
-     * Pastikan pengguna adalah Admin aktif dan memiliki hak akses aksi ruangan terkait.
-     */
-    public function authorize(): bool
+    protected function moduleKey(): string
     {
-        return Gate::allows('manage-rooms')
-            && $this->user()?->hasPermission($this->isMethod('post') ? 'rooms.create' : 'rooms.update') === true;
+        return 'rooms';
     }
 
-    /**
-     * Normalisasi spasi berlebih pada input string ruangan sebelum validasi.
-     */
-    protected function prepareForValidation(): void
+    protected function normalizableFields(): array
     {
-        $normalized = [];
-
-        foreach (['kode_ruangan', 'nama_ruangan'] as $field) {
-            $value = $this->input($field);
-
-            if (is_string($value)) {
-                $normalized[$field] = preg_replace('/\s+/u', ' ', trim($value)) ?? '';
-            }
-        }
-
-        if ($normalized !== []) {
-            $this->merge($normalized);
-        }
+        return ['kode_ruangan', 'nama_ruangan'];
     }
 
     /**
@@ -45,25 +24,18 @@ class RoomRequest extends FormRequest
      */
     public function rules(): array
     {
-        $codeRules = ['bail', 'required', 'string', 'max:255'];
-        $buildingId = $this->input('id_gedung');
+        $extraCodeRules = [];
+        $buildingId = $this->validatedBuildingId();
 
-        if ((is_int($buildingId) || is_string($buildingId)) && filter_var($buildingId, FILTER_VALIDATE_INT) !== false) {
-            $uniqueCode = Rule::unique('rooms', 'kode_ruangan')
-                ->where(fn ($query) => $query->where('id_gedung', (int) $buildingId));
-            $room = $this->route('room');
-
-            if ($room instanceof Room) {
-                $uniqueCode->ignore($room->getKey(), 'id_ruangan');
-            }
-
-            $codeRules[] = $uniqueCode;
+        if ($buildingId !== null) {
+            $extraCodeRules[] = $this->uniqueForRouteModel('rooms', 'kode_ruangan', 'room', Room::class, 'id_ruangan')
+                ->where(fn ($query) => $query->where('id_gedung', $buildingId));
         }
 
         return [
             'id_gedung' => ['bail', 'required', 'integer', Rule::exists('buildings', 'id_gedung')],
-            'kode_ruangan' => $codeRules,
-            'nama_ruangan' => ['bail', 'required', 'string', 'max:255'],
+            'kode_ruangan' => $this->requiredTextRules(...$extraCodeRules),
+            'nama_ruangan' => $this->requiredTextRules(),
         ];
     }
 
@@ -74,17 +46,28 @@ class RoomRequest extends FormRequest
      */
     public function messages(): array
     {
-        return [
-            'id_gedung.required' => 'Gedung wajib dipilih.',
-            'id_gedung.integer' => 'Pilihan gedung tidak valid.',
-            'id_gedung.exists' => 'Gedung yang dipilih tidak tersedia.',
-            'kode_ruangan.required' => 'Kode ruangan wajib diisi.',
-            'kode_ruangan.string' => 'Kode ruangan harus berupa teks.',
-            'kode_ruangan.max' => 'Kode ruangan maksimal 255 karakter.',
-            'kode_ruangan.unique' => 'Kode ruangan sudah digunakan pada gedung yang dipilih.',
-            'nama_ruangan.required' => 'Nama ruangan wajib diisi.',
-            'nama_ruangan.string' => 'Nama ruangan harus berupa teks.',
-            'nama_ruangan.max' => 'Nama ruangan maksimal 255 karakter.',
-        ];
+        return array_merge(
+            [
+                'id_gedung.required' => 'Gedung wajib dipilih.',
+                'id_gedung.integer' => 'Pilihan gedung tidak valid.',
+                'id_gedung.exists' => 'Gedung yang dipilih tidak tersedia.',
+            ],
+            $this->textFieldMessages('kode_ruangan', 'Kode ruangan', 'Kode ruangan sudah digunakan pada gedung yang dipilih.'),
+            $this->textFieldMessages('nama_ruangan', 'Nama ruangan'),
+        );
+    }
+
+    /**
+     * Mengambil nilai integer id_gedung bila valid untuk ruang lingkup validasi unik.
+     */
+    private function validatedBuildingId(): ?int
+    {
+        $buildingId = $this->input('id_gedung');
+
+        if ((is_int($buildingId) || is_string($buildingId)) && filter_var($buildingId, FILTER_VALIDATE_INT) !== false) {
+            return (int) $buildingId;
+        }
+
+        return null;
     }
 }

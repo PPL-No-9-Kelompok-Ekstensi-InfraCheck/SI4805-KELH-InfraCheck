@@ -3,33 +3,17 @@
 namespace App\Http\Requests;
 
 use App\Models\InfrastructureCategory;
-use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Facades\Gate;
-use Illuminate\Validation\Rule;
 
-class InfrastructureCategoryRequest extends FormRequest
+class InfrastructureCategoryRequest extends MasterDataRequest
 {
-    /**
-     * Pastikan pengguna adalah Admin aktif dan memiliki hak akses aksi kategori terkait.
-     */
-    public function authorize(): bool
+    protected function moduleKey(): string
     {
-        return Gate::allows('manage-categories')
-            && $this->user()?->hasPermission($this->isMethod('post') ? 'categories.create' : 'categories.update') === true;
+        return 'categories';
     }
 
-    /**
-     * Normalisasi spasi berlebih pada nama kategori bertipe teks sebelum validasi unik.
-     */
-    protected function prepareForValidation(): void
+    protected function normalizableFields(): array
     {
-        $value = $this->input('nama_kategori');
-
-        if (is_string($value)) {
-            $this->merge([
-                'nama_kategori' => preg_replace('/\s+/u', ' ', trim($value)) ?? '',
-            ]);
-        }
+        return ['nama_kategori'];
     }
 
     /**
@@ -39,15 +23,16 @@ class InfrastructureCategoryRequest extends FormRequest
      */
     public function rules(): array
     {
-        $uniqueName = Rule::unique('infrastructure_categories', 'nama_kategori');
-        $category = $this->route('category');
-
-        if ($category instanceof InfrastructureCategory) {
-            $uniqueName->ignore($category->getKey(), 'id_kategori');
-        }
+        $uniqueName = $this->uniqueForRouteModel(
+            'infrastructure_categories',
+            'nama_kategori',
+            'category',
+            InfrastructureCategory::class,
+            'id_kategori'
+        );
 
         return [
-            'nama_kategori' => ['bail', 'required', 'string', 'max:255', $uniqueName],
+            'nama_kategori' => $this->requiredTextRules($uniqueName),
         ];
     }
 
@@ -58,11 +43,6 @@ class InfrastructureCategoryRequest extends FormRequest
      */
     public function messages(): array
     {
-        return [
-            'nama_kategori.required' => 'Nama kategori wajib diisi.',
-            'nama_kategori.string' => 'Nama kategori harus berupa teks.',
-            'nama_kategori.max' => 'Nama kategori maksimal 255 karakter.',
-            'nama_kategori.unique' => 'Nama kategori sudah digunakan.',
-        ];
+        return $this->textFieldMessages('nama_kategori', 'Nama kategori', 'Nama kategori sudah digunakan.');
     }
 }

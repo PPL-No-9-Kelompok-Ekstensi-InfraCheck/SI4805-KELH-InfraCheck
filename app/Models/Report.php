@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Builder;
+use App\Models\Concerns\ReportScopes;
+use App\Support\ReportProgress;
 use Illuminate\Database\Eloquent\Model;
 
 class Report extends Model
 {
+    use ReportScopes;
+
     protected $table = 'reports';
 
     protected $primaryKey = 'id_laporan';
@@ -39,13 +42,7 @@ class Report extends Model
      */
     public function getPersentaseStatusAttribute(): int
     {
-        $indeks = array_search($this->status?->nama_status, self::TAHAPAN_STATUS, true);
-
-        if ($indeks === false) {
-            return 0;
-        }
-
-        return [10, 30, 50, 70, 90, 100][$indeks];
+        return ReportProgress::berdasarkanStatus($this);
     }
 
     /**
@@ -53,20 +50,7 @@ class Report extends Model
      */
     public function getPersentaseProgresAttribute(): int
     {
-        $statusPenutup = in_array($this->status?->nama_status, ['Ditolak', 'Dibatalkan'], true);
-
-        if ($statusPenutup) {
-            return 0;
-        }
-
-        $penugasan = $this->assignments->sortByDesc('waktu_penugasan')->first();
-        $progresTerakhir = $penugasan?->progressUpdates->first();
-
-        if ($progresTerakhir !== null) {
-            return max(0, min(100, (int) $progresTerakhir->persentase));
-        }
-
-        return $this->persentase_status;
+        return ReportProgress::berdasarkanProgres($this);
     }
 
     protected $fillable = [
@@ -107,46 +91,6 @@ class Report extends Model
     public function dapatDiperbarui(): bool
     {
         return $this->status?->nama_status === 'Menunggu Verifikasi';
-    }
-
-    /**
-     * Menyaring laporan berdasarkan pemilik (pelapor).
-     */
-    public function scopeMilikPelapor(Builder $query, int $idPelapor): Builder
-    {
-        return $query->where('id_pelapor', $idPelapor);
-    }
-
-    /**
-     * Menyaring laporan berdasarkan nama status bila diisi.
-     */
-    public function scopeDenganStatus(Builder $query, ?string $namaStatus): Builder
-    {
-        $status = trim((string) $namaStatus);
-
-        if ($status === '') {
-            return $query;
-        }
-
-        return $query->whereHas('status', function (Builder $subQuery) use ($status) {
-            $subQuery->where('nama_status', $status);
-        });
-    }
-
-    /**
-     * Menyaring laporan berdasarkan nama tingkat urgensi bila diisi.
-     */
-    public function scopeDenganUrgensi(Builder $query, ?string $namaUrgensi): Builder
-    {
-        $urgensi = trim((string) $namaUrgensi);
-
-        if ($urgensi === '') {
-            return $query;
-        }
-
-        return $query->whereHas('urgency', function (Builder $subQuery) use ($urgensi) {
-            $subQuery->where('nama_urgensi', $urgensi);
-        });
     }
 
     public function reporter()

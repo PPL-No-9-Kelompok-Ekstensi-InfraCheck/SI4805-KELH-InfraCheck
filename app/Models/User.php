@@ -159,10 +159,17 @@ class User extends Authenticatable
 
         $ownCodes = $this->permissionCodes();
 
-        return $roles
-            ->reject(fn (Role $role) => strcasecmp($role->nama_peran, 'Admin') === 0)
-            ->filter(fn (Role $role) => array_diff($role->permissions->pluck('kode')->all(), $ownCodes) === [])
-            ->values();
+        $assignable = $roles->filter(function (Role $role) use ($ownCodes): bool {
+            if (strcasecmp($role->nama_peran, 'Admin') === 0) {
+                return false;
+            }
+
+            $roleCodes = $role->permissions->pluck('kode')->all();
+
+            return array_diff($roleCodes, $ownCodes) === [];
+        });
+
+        return $assignable->values();
     }
 
     /**

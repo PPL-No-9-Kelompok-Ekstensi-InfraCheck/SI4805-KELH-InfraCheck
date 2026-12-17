@@ -2,11 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToAssignment;
 use Illuminate\Database\Eloquent\Model;
 
 class RepairSchedule extends Model
 {
+    use BelongsToAssignment;
+
     protected $table = 'repair_schedules';
+
     protected $primaryKey = 'id_jadwal';
 
     protected $fillable = [
@@ -22,10 +26,5 @@ class RepairSchedule extends Model
             'waktu_mulai' => 'datetime',
             'target_selesai' => 'datetime',
         ];
-    }
-
-    public function assignment()
-    {
-        return $this->belongsTo(Assignment::class, 'id_penugasan', 'id_penugasan');
     }
 }

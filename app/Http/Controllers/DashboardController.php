@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class DashboardController extends Controller
@@ -12,16 +11,36 @@ class DashboardController extends Controller
      */
     public function index()
     {
-        $user = Auth::user();
+        return view('dashboard', array_merge(
+            ['user' => Auth::user()],
+            $this->metrikStatistik(),
+            [
+                'recentReports' => $this->laporanTerbaru(),
+                'buildingStats' => $this->statistikGedung(),
+                'frequentDamagedDevices' => $this->perangkatSeringRusak(),
+            ]
+        ));
+    }
 
-        // Data metrik statistik (sesuai UI desain)
-        $todayReportsCount = 4;
-        $waitingVerificationCount = 12;
-        $inRepairCount = 6;
-        $doneThisMonthCount = 41;
+    /**
+     * Data metrik statistik (sesuai UI desain).
+     */
+    private function metrikStatistik(): array
+    {
+        return [
+            'todayReportsCount' => 4,
+            'waitingVerificationCount' => 12,
+            'inRepairCount' => 6,
+            'doneThisMonthCount' => 41,
+        ];
+    }
 
-        // Data laporan terbaru
-        $recentReports = [
+    /**
+     * Data laporan terbaru untuk tabel dashboard.
+     */
+    private function laporanTerbaru(): array
+    {
+        return [
             [
                 'nomor' => 'LP-2026-0148',
                 'perangkat' => 'Access Point AP-B2-03',
@@ -58,32 +77,31 @@ class DashboardController extends Controller
                 'badge_class' => 'bg-emerald-100 text-emerald-700 border border-emerald-200',
             ],
         ];
+    }
 
-        // Laporan per Gedung (Okt 2026)
-        $buildingStats = [
+    /**
+     * Statistik laporan per gedung (Okt 2026).
+     */
+    private function statistikGedung(): array
+    {
+        return [
             ['nama' => 'Gedung A', 'jumlah' => 32, 'width' => '85%'],
             ['nama' => 'Gedung B', 'jumlah' => 21, 'width' => '56%'],
             ['nama' => 'Gedung C (Lab)', 'jumlah' => 27, 'width' => '72%'],
             ['nama' => 'Gedung Rektorat', 'jumlah' => 9, 'width' => '24%'],
             ['nama' => 'Perpustakaan', 'jumlah' => 6, 'width' => '16%'],
         ];
+    }
 
-        // Perangkat Sering Rusak
-        $frequentDamagedDevices = [
+    /**
+     * Perangkat yang paling sering rusak.
+     */
+    private function perangkatSeringRusak(): array
+    {
+        return [
             ['nama' => 'Proyektor PRJ-A204', 'jumlah' => '3×'],
             ['nama' => 'Access Point AP-B2-03', 'jumlah' => '3×'],
             ['nama' => 'PC Lab LAB-C1-17', 'jumlah' => '2×'],
         ];
-
-        return view('dashboard', compact(
-            'user',
-            'todayReportsCount',
-            'waitingVerificationCount',
-            'inRepairCount',
-            'doneThisMonthCount',
-            'recentReports',
-            'buildingStats',
-            'frequentDamagedDevices'
-        ));
     }
 }

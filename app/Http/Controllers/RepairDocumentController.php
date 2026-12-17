@@ -139,100 +139,136 @@ class RepairDocumentController extends Controller
     public function store(StoreRepairDocumentRequest $request, Assignment $assignment): RedirectResponse
     {
         $validated = $request->validated();
-        $user = Auth::user();
+        $tandaiSelesai = $request->boolean('tandai_selesai');
         $storedPaths = [];
 
         try {
-            DB::transaction(function () use ($request, $assignment, $validated, $user, &$storedPaths) {
-                $tandaiSelesai = $request->boolean('tandai_selesai');
-
-                // 1. Tentukan persentase progres
-                if ($tandaiSelesai) {
-                    $persentase = 100;
-                } else {
-                    $persentase = (int) ($assignment->latestProgress?->persentase ?? 0);
-                }
-
-                // 2. Susun catatan progres gabungan tindakan & suku cadang (tanpa migrasi tabel)
-                $bagian = [];
-                if (! empty($validated['tindakan'])) {
-                    $bagian[] = 'Tindakan: ' . trim($validated['tindakan']);
-                }
-                if (! empty($validated['suku_cadang'])) {
-                    $bagian[] = 'Suku cadang: ' . trim($validated['suku_cadang']);
-                }
-                $catatanProgres = ! empty($bagian)
-                    ? implode("\n", $bagian)
-                    : 'Unggah dokumentasi hasil perbaikan.';
-
-                // 3. Buat baris progress baru sebagai induk dokumentasi
+            DB::transaction(function () use ($request, $assignment, $validated, $tandaiSelesai, &$storedPaths) {
                 $progress = $assignment->progressUpdates()->create([
-                    'persentase' => $persentase,
-                    'catatan_progres' => $catatanProgres,
+                    'persentase' => $this->tentukanPersentase($assignment, $tandaiSelesai),
+                    'catatan_progres' => $this->susunCatatanProgres($validated),
                     'waktu_progres' => now(),
                 ]);
 
-                // 4. Simpan foto-foto ke file storage dan catat di repair_documents
-                foreach (RepairDocument::JENIS as $jenis => $inputName) {
-                    if ($request->hasFile($inputName)) {
-                        foreach ((array) $request->file($inputName) as $file) {
-                            $path = $file->store('repair-documents', RepairDocument::DISK);
-                            $storedPaths[] = $path;
+                $this->simpanFotoDokumentasi($request, $progress->id_progres, $storedPaths);
 
-                            RepairDocument::create([
-                                'id_progres' => $progress->id_progres,
-                                'lokasi_berkas' => $path,
-                                'jenis_dokumentasi' => $jenis,
-                                'waktu_unggah' => now(),
-                            ]);
-                        }
-                    }
-                }
-
-                // 5. Perbarui kondisi perangkat hanya saat perbaikan ditandai selesai
-                if ($tandaiSelesai && ! empty($validated['kondisi_perangkat']) && $assignment->report?->device) {
-                    $assignment->report->device->update([
-                        'kondisi' => $validated['kondisi_perangkat'],
-                    ]);
-                }
-
-                // 6. Jika ditandai selesai (100%), perbarui status laporan menjadi 'Menunggu Validasi'
                 if ($tandaiSelesai) {
-                    $report = $assignment->report;
-                    if ($report) {
-                        $newStatus = ReportStatus::firstOrCreate(['nama_status' => 'Menunggu Validasi']);
-
-                        if ($report->id_status !== $newStatus->id_status) {
-                            $report->update(['id_status' => $newStatus->id_status]);
-
-                            StatusHistory::create([
-                                'id_laporan' => $report->id_laporan,
-                                'id_status' => $newStatus->id_status,
-                                'id_pengubah' => $user->id_pengguna,
-                                'waktu_perubahan' => now(),
-                                'catatan_perubahan' => 'Perbaikan ditandai selesai oleh teknisi (progres 100%). Menunggu validasi admin.',
-                            ]);
-                        }
-                    }
+                    $this->tandaiPerbaikanSelesai($assignment, $validated['kondisi_perangkat'] ?? null);
                 }
             });
         } catch (\Throwable $e) {
             foreach ($storedPaths as $path) {
-                if (Storage::disk(RepairDocument::DISK)->exists($path)) {
-                    Storage::disk(RepairDocument::DISK)->delete($path);
-                }
+                $this->hapusBerkasJikaAda($path);
             }
 
             throw $e;
         }
 
-        $pesan = $request->boolean('tandai_selesai')
+        $pesan = $tandaiSelesai
             ? 'Dokumentasi perbaikan berhasil disimpan dan pekerjaan ditandai selesai (menunggu validasi).'
             : 'Dokumentasi perbaikan berhasil disimpan.';
 
         return redirect()
             ->route('documents.create', $assignment)
             ->with('success', $pesan);
+    }
+
+    /**
+     * Persentase progres: 100 bila ditandai selesai, selain itu mempertahankan progres terakhir.
+     */
+    private function tentukanPersentase(Assignment $assignment, bool $tandaiSelesai): int
+    {
+        if ($tandaiSelesai) {
+            return 100;
+        }
+
+        return (int) ($assignment->latestProgress?->persentase ?? 0);
+    }
+
+    /**
+     * Menyusun catatan progres gabungan tindakan & suku cadang (tanpa migrasi tabel).
+     */
+    private function susunCatatanProgres(array $validated): string
+    {
+        $bagian = [];
+
+        if (! empty($validated['tindakan'])) {
+            $bagian[] = 'Tindakan: ' . trim($validated['tindakan']);
+        }
+        if (! empty($validated['suku_cadang'])) {
+            $bagian[] = 'Suku cadang: ' . trim($validated['suku_cadang']);
+        }
+
+        return ! empty($bagian)
+            ? implode("\n", $bagian)
+            : 'Unggah dokumentasi hasil perbaikan.';
+    }
+
+    /**
+     * Menyimpan foto ke storage dan mencatatnya di repair_documents.
+     * Path yang tersimpan dicatat ke $storedPaths agar bisa dibersihkan bila transaksi gagal.
+     */
+    private function simpanFotoDokumentasi(StoreRepairDocumentRequest $request, int $idProgres, array &$storedPaths): void
+    {
+        foreach (RepairDocument::JENIS as $jenis => $inputName) {
+            if (! $request->hasFile($inputName)) {
+                continue;
+            }
+
+            foreach ((array) $request->file($inputName) as $file) {
+                $path = $file->store('repair-documents', RepairDocument::DISK);
+                $storedPaths[] = $path;
+
+                RepairDocument::create([
+                    'id_progres' => $idProgres,
+                    'lokasi_berkas' => $path,
+                    'jenis_dokumentasi' => $jenis,
+                    'waktu_unggah' => now(),
+                ]);
+            }
+        }
+    }
+
+    /**
+     * Memperbarui kondisi perangkat dan mengubah status laporan menjadi 'Menunggu Validasi'.
+     */
+    private function tandaiPerbaikanSelesai(Assignment $assignment, ?string $kondisiPerangkat): void
+    {
+        $report = $assignment->report;
+
+        if (! $report) {
+            return;
+        }
+
+        if (! empty($kondisiPerangkat) && $report->device) {
+            $report->device->update(['kondisi' => $kondisiPerangkat]);
+        }
+
+        $newStatus = ReportStatus::firstOrCreate(['nama_status' => 'Menunggu Validasi']);
+
+        if ($report->id_status === $newStatus->id_status) {
+            return;
+        }
+
+        $report->update(['id_status' => $newStatus->id_status]);
+
+        StatusHistory::create([
+            'id_laporan' => $report->id_laporan,
+            'id_status' => $newStatus->id_status,
+            'id_pengubah' => Auth::id(),
+            'waktu_perubahan' => now(),
+            'catatan_perubahan' => 'Perbaikan ditandai selesai oleh teknisi (progres 100%). Menunggu validasi admin.',
+        ]);
+    }
+
+    /**
+     * Menghapus berkas dari disk dokumentasi bila berkasnya ada.
+     */
+    private function hapusBerkasJikaAda(string $path): void
+    {
+        if ($path !== '' && Storage::disk(RepairDocument::DISK)->exists($path)) {
+            Storage::disk(RepairDocument::DISK)->delete($path);
+        }
     }
 
     /**
@@ -252,16 +288,14 @@ class RepairDocumentController extends Controller
                 'waktu_unggah' => now(),
             ]);
         } catch (\Throwable $e) {
-            if (Storage::disk(RepairDocument::DISK)->exists($newPath)) {
-                Storage::disk(RepairDocument::DISK)->delete($newPath);
-            }
+            $this->hapusBerkasJikaAda($newPath);
 
             throw $e;
         }
 
         // Hapus berkas lama hanya setelah pembaruan basis data berhasil
-        if ($oldPath !== '' && $oldPath !== $newPath && Storage::disk(RepairDocument::DISK)->exists($oldPath)) {
-            Storage::disk(RepairDocument::DISK)->delete($oldPath);
+        if ($oldPath !== $newPath) {
+            $this->hapusBerkasJikaAda($oldPath);
         }
 
         return redirect()
@@ -282,9 +316,7 @@ class RepairDocumentController extends Controller
         // Hapus baris basis data terlebih dahulu sebelum menghapus berkas fisik
         $document->delete();
 
-        if ($oldPath !== '' && Storage::disk(RepairDocument::DISK)->exists($oldPath)) {
-            Storage::disk(RepairDocument::DISK)->delete($oldPath);
-        }
+        $this->hapusBerkasJikaAda($oldPath);
 
         return redirect()
             ->route('documents.create', $assignment)

@@ -86,7 +86,7 @@ class BuildingController extends Controller
     {
         $deleted = $this->deleteUnreferencedRecord(
             $building,
-            fn (Building $locked): bool => $locked->rooms()->exists()
+            fn (Building $locked): bool => $locked->hasRooms()
         );
 
         return $this->respondAfterDestroy(

@@ -86,7 +86,7 @@ class InfrastructureCategoryController extends Controller
     {
         $deleted = $this->deleteUnreferencedRecord(
             $category,
-            fn (InfrastructureCategory $locked): bool => $locked->deviceTypes()->exists()
+            fn (InfrastructureCategory $locked): bool => $locked->hasDeviceTypes()
         );
 
         return $this->respondAfterDestroy(

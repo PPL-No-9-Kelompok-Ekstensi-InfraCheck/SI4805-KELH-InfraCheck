@@ -26,11 +26,15 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(RepairDocument::class, RepairDocumentPolicy::class);
 
         Gate::define('manage-buildings', function (User $user): bool {
-            return $user->akun_aktif && $user->role?->nama_peran === 'Admin';
+            return $user->akun_aktif && $user->isAdmin();
         });
 
         Gate::define('manage-rooms', function (User $user): bool {
-            return $user->akun_aktif && $user->role?->nama_peran === 'Admin';
+            return $user->akun_aktif && $user->isAdmin();
+        });
+
+        Gate::define('manage-categories', function (User $user): bool {
+            return $user->akun_aktif && $user->isAdmin();
         });
     }
 }

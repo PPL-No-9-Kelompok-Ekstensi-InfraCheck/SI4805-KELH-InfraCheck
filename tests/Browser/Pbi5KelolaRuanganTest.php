@@ -48,4 +48,33 @@ class Pbi5KelolaRuanganTest extends DuskTestCase
             Room::where('kode_ruangan', $kode)->delete();
         }
     }
+
+    /**
+     * PBI 5: Admin dapat memfilter ruangan berdasarkan gedung dan mencari ruangan melalui browser.
+     */
+    public function test_admin_dapat_memfilter_ruangan_berdasarkan_gedung(): void
+    {
+        $admin = User::where('email', 'admin@infracheck.ac.id')->firstOrFail();
+        $building = Building::firstOrFail();
+        $suffix = (string) time();
+        $room = Room::create([
+            'id_gedung' => $building->id_gedung,
+            'kode_ruangan' => 'RF-'.$suffix,
+            'nama_ruangan' => 'Ruang Filter Dusk '.$suffix,
+        ]);
+
+        try {
+            $this->browse(function (Browser $browser) use ($admin, $building, $room) {
+                $browser->loginAs($admin)
+                    ->visit('/rooms')
+                    ->select('id_gedung', (string) $building->id_gedung)
+                    ->type('q', $room->kode_ruangan)
+                    ->press('Cari')
+                    ->assertSee($room->nama_ruangan)
+                    ->assertSee('Reset');
+            });
+        } finally {
+            Room::where('id_ruangan', $room->id_ruangan)->delete();
+        }
+    }
 }

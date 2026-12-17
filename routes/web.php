@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AccessController;
 use App\Http\Controllers\Admin\AssignmentController;
+use App\Http\Controllers\Admin\PriorityController;
 use App\Http\Controllers\Admin\VerificationController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BuildingController;
@@ -34,6 +35,20 @@ Route::middleware('auth')->group(function () {
         Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     });
 
+    /*
+    |--------------------------------------------------------------------------
+    | PBI 2 - Pengelolaan Profil Pengguna
+    |--------------------------------------------------------------------------
+    | Profil bersifat self-scoped: route tidak menerima parameter ID pengguna.
+    | Middleware dashboard.view dipakai karena wajib dimiliki semua role dan
+    | sekaligus menolak akun yang sudah dinonaktifkan.
+    */
+    Route::middleware('permission:dashboard.view')->group(function () {
+        Route::get('/profil', [ProfileController::class, 'index'])->name('profile.index');
+        Route::put('/profil', [ProfileController::class, 'update'])->name('profile.update');
+        Route::put('/profil/password', [ProfileController::class, 'updatePassword'])->name('profile.password');
+    });
+
     // PBI 1 - Pengelolaan Data Pengguna
     Route::middleware('permission:users.view')->group(function () {
         Route::get('/users', [UserController::class, 'index'])->name('users.index');
@@ -62,25 +77,52 @@ Route::middleware('auth')->group(function () {
         Route::put('/access', [AccessController::class, 'update'])->name('access.update');
     });
 
-    // PBI 4 & 5 - Gedung dan Ruangan
+    // PBI 4 - Gedung (Admin aktif dan hak akses per aksi)
     Route::resource('buildings', BuildingController::class)
         ->except(['show'])
-        ->middleware('can:manage-buildings');
+        ->middleware('can:manage-buildings')
+        ->middlewareFor('index', 'permission:buildings.view')
+        ->middlewareFor(['create', 'store'], 'permission:buildings.create')
+        ->middlewareFor(['edit', 'update'], 'permission:buildings.update')
+        ->middlewareFor('destroy', 'permission:buildings.delete');
 
+    // PBI 5 - Ruangan (Admin aktif dan hak akses per aksi)
     Route::resource('rooms', RoomController::class)
         ->except(['show'])
-        ->middleware('can:manage-rooms');
+        ->middleware('can:manage-rooms')
+        ->middlewareFor('index', 'permission:rooms.view')
+        ->middlewareFor(['create', 'store'], 'permission:rooms.create')
+        ->middlewareFor(['edit', 'update'], 'permission:rooms.update')
+        ->middlewareFor('destroy', 'permission:rooms.delete');
+
+    // PBI 6 - Kategori Infrastruktur (Admin aktif dan hak akses per aksi)
+    Route::resource('categories', InfrastructureCategoryController::class)
+        ->except(['show'])
+        ->middleware('can:manage-categories')
+        ->middlewareFor('index', 'permission:categories.view')
+        ->middlewareFor(['create', 'store'], 'permission:categories.create')
+        ->middlewareFor(['edit', 'update'], 'permission:categories.update')
+        ->middlewareFor('destroy', 'permission:categories.delete');
 
     // PBI 7 & 8 - Jenis Perangkat dan Perangkat (Admin)
     Route::middleware('role:Admin')->group(function () {
         Route::resource('device-types', DeviceTypeController::class)->except('show');
-        Route::resource('devices', DeviceController::class)->except('show');
+        Route::resource('devices', DeviceController::class)
+            ->except(['index', 'show'])
+            ->middleware('permission:devices.view');
     });
 
+    // PBI 9 - Akses baca daftar dan detail perangkat
+    Route::resource('devices', DeviceController::class)
+        ->only(['index', 'show'])
+        ->middleware('permission:devices.view');
+
     // PBI 10 & 11 - Pembuatan dan Pemantauan Laporan Kerusakan (Pelapor)
-    Route::get('/laporan/buat', [ReportController::class, 'create'])->name('reports.create');
-    Route::post('/laporan', [ReportController::class, 'store'])->name('reports.store');
-    Route::get('/laporan/cek-duplikat', [ReportController::class, 'check'])->name('reports.check');
+    Route::middleware('permission:reports.create')->group(function () {
+        Route::get('/laporan/buat', [ReportController::class, 'create'])->name('reports.create');
+        Route::post('/laporan', [ReportController::class, 'store'])->name('reports.store');
+        Route::get('/laporan/cek-duplikat', [ReportController::class, 'check'])->name('reports.check');
+    });
     Route::get('/laporan', [ReportController::class, 'index'])->name('reports.index');
 
     // PBI 19 - Pemantauan Status Laporan (Admin dan Pimpinan)
@@ -88,8 +130,10 @@ Route::middleware('auth')->group(function () {
         Route::get('/laporan/status', [ReportStatusController::class, 'index'])->name('reports.status');
     });
 
-    // Detail laporan (ditempatkan setelah route statis /laporan/buat, /laporan/cek-duplikat, /laporan/status)
+    // Detail & pembaruan laporan — PBI 11 & 12 (ditempatkan setelah route statis /laporan/buat, /laporan/cek-duplikat, /laporan/status)
     Route::get('/laporan/{laporan}', [ReportController::class, 'show'])->name('reports.show');
+    Route::get('/laporan/{laporan}/edit', [ReportController::class, 'edit'])->name('reports.edit');
+    Route::put('/laporan/{laporan}', [ReportController::class, 'update'])->name('reports.update');
 
     // PBI 20 - Pemberian Tanggapan pada Laporan
     Route::get('/laporan/{report}/tanggapan', [ReportCommentController::class, 'create'])->name('reports.comments.create');
@@ -97,11 +141,18 @@ Route::middleware('auth')->group(function () {
     Route::put('/laporan/{report}/tanggapan/{comment}', [ReportCommentController::class, 'update'])->name('reports.comments.update');
     Route::delete('/laporan/{report}/tanggapan/{comment}', [ReportCommentController::class, 'destroy'])->name('reports.comments.destroy');
 
-    // PBI 13 & 15 - Verifikasi & Penugasan Teknisi (Admin)
+    // PBI 13, 14 & 15 - Verifikasi, Prioritas & Penugasan Teknisi (Admin)
     Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('/verifikasi', [VerificationController::class, 'index'])->name('verification.index');
         Route::post('/verifikasi/{id}/verify', [VerificationController::class, 'verify'])->name('verification.verify');
         Route::post('/verifikasi/{id}/reject', [VerificationController::class, 'reject'])->name('verification.reject');
+
+        Route::middleware('permission:report-priorities.view,report-priorities.update')->group(function () {
+            Route::get('/prioritas', [PriorityController::class, 'index'])->name('priority.index');
+        });
+        Route::middleware('permission:report-priorities.update')->group(function () {
+            Route::post('/prioritas/{id}', [PriorityController::class, 'update'])->name('priority.update');
+        });
 
         Route::get('/penugasan', [AssignmentController::class, 'create'])->name('assignment.create');
         Route::post('/penugasan/{id}/assign', [AssignmentController::class, 'store'])->name('assignment.store');

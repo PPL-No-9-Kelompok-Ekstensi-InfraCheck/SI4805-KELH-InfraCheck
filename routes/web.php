@@ -9,6 +9,8 @@ use App\Http\Controllers\BuildingController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeviceController;
 use App\Http\Controllers\DeviceTypeController;
+use App\Http\Controllers\InfrastructureCategoryController;
+use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RepairDocumentController;
 use App\Http\Controllers\RepairProgressController;
 use App\Http\Controllers\RepairScheduleController;

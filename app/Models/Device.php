@@ -4,10 +4,13 @@ namespace App\Models;
 
 use App\Enums\Kondisi;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Device extends Model
 {
     protected $table = 'devices';
+
     protected $primaryKey = 'id_perangkat';
 
     protected $fillable = [
@@ -57,17 +60,26 @@ class Device extends Model
         return $this->room?->building?->nama_gedung;
     }
 
-    public function deviceType()
+    /**
+     * Relasi jenis perangkat untuk perangkat ini.
+     */
+    public function deviceType(): BelongsTo
     {
         return $this->belongsTo(DeviceType::class, 'id_jenis', 'id_jenis');
     }
 
-    public function room()
+    /**
+     * Relasi ruangan tempat perangkat ini berada.
+     */
+    public function room(): BelongsTo
     {
         return $this->belongsTo(Room::class, 'id_ruangan', 'id_ruangan');
     }
 
-    public function reports()
+    /**
+     * Relasi daftar laporan kerusakan yang merujuk perangkat ini.
+     */
+    public function reports(): HasMany
     {
         return $this->hasMany(Report::class, 'id_perangkat', 'id_perangkat');
     }

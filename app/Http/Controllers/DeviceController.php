@@ -3,15 +3,25 @@
 namespace App\Http\Controllers;
 
 use App\Enums\Kondisi;
+use App\Http\Requests\DeviceRequest;
 use App\Models\Device;
 use App\Models\DeviceType;
 use App\Models\Room;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
 
 class DeviceController extends Controller
 {
-    public function index()
+    /**
+     * Menampilkan daftar perangkat beserta jenis, kategori, ruangan, dan gedungnya.
+     */
+    public function index(): View
     {
         $devices = Device::with(['deviceType.category', 'room.building'])
             ->orderBy('nama_perangkat')
@@ -20,108 +30,156 @@ class DeviceController extends Controller
         return view('devices.index', compact('devices'));
     }
 
-    public function show(Request $request, Device $device)
+    /**
+     * Menampilkan detail perangkat beserta riwayat laporan yang dapat diakses pengguna.
+     */
+    public function show(Request $request, Device $device): View
     {
         $device->load(['deviceType.category', 'room.building']);
-        $user = $request->user();
 
+        $history = $this->accessibleReports($device, $request);
+        $activeReportCount = $this->activeReportCount($history);
+        $reports = $this->paginateReports($history);
+
+        return view('devices.show', compact('device', 'reports', 'activeReportCount'));
+    }
+
+    /**
+     * Menampilkan formulir tambah perangkat baru.
+     */
+    public function create(): View
+    {
+        return view('devices.create', $this->formData());
+    }
+
+    /**
+     * Menyimpan perangkat baru dengan penanganan benturan kode aset unik.
+     */
+    public function store(DeviceRequest $request): RedirectResponse
+    {
+        try {
+            Device::create($request->validated());
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'kode_aset' => 'Kode inventaris sudah digunakan perangkat lain.',
+            ]);
+        }
+
+        return $this->redirectAfterMutation($request, 'devices.create')
+            ->with('success', 'Perangkat berhasil ditambahkan.');
+    }
+
+    /**
+     * Menampilkan formulir ubah data perangkat.
+     */
+    public function edit(Device $device): View
+    {
+        return view('devices.edit', array_merge($this->formData(), compact('device')));
+    }
+
+    /**
+     * Memperbarui data perangkat dengan penanganan benturan kode aset unik.
+     */
+    public function update(DeviceRequest $request, Device $device): RedirectResponse
+    {
+        try {
+            $device->update($request->validated());
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages([
+                'kode_aset' => 'Kode inventaris sudah digunakan perangkat lain.',
+            ]);
+        }
+
+        return $this->redirectAfterMutation($request, 'devices.edit', [$device])
+            ->with('success', 'Perangkat berhasil diperbarui.');
+    }
+
+    /**
+     * Menghapus perangkat apabila tidak lagi direferensikan oleh laporan kerusakan.
+     */
+    public function destroy(Request $request, Device $device): RedirectResponse
+    {
+        $deleted = DB::transaction(function () use ($device): bool {
+            $device = Device::query()->lockForUpdate()->findOrFail($device->getKey());
+
+            if ($device->reports()->exists()) {
+                return false;
+            }
+
+            return (bool) $device->delete();
+        });
+
+        if (! $deleted) {
+            return $this->redirectAfterMutation($request, 'dashboard')
+                ->with('error', 'Perangkat tidak dapat dihapus karena masih digunakan oleh data laporan kerusakan.');
+        }
+
+        return $this->redirectAfterMutation($request, 'dashboard')
+            ->with('success', 'Perangkat berhasil dihapus.');
+    }
+
+    /**
+     * Query laporan perangkat yang dibatasi sesuai hak akses pengguna.
+     */
+    private function accessibleReports(Device $device, Request $request): HasMany
+    {
         $history = $device->reports();
+        $user = $request->user();
 
         if (! $user->hasRole(['Admin', 'Pimpinan'])) {
             $history->where('id_pelapor', $user->id_pengguna);
         }
 
-        $activeReportCount = (clone $history)
+        return $history;
+    }
+
+    /**
+     * Menghitung laporan aktif dari query riwayat perangkat.
+     */
+    private function activeReportCount(HasMany $history): int
+    {
+        return (clone $history)
             ->whereDoesntHave('status', fn ($query) => $query->whereIn('nama_status', ['Selesai', 'Ditolak', 'Dibatalkan']))
             ->count();
+    }
 
-        $reports = $history
+    /**
+     * Memaginasi riwayat laporan perangkat terbaru.
+     */
+    private function paginateReports(HasMany $history): LengthAwarePaginator
+    {
+        return $history
             ->with(['status', 'reporter'])
             ->orderByDesc('waktu_laporan')
             ->orderByDesc('id_laporan')
             ->paginate(10);
-
-        return view('devices.show', compact('device', 'reports', 'activeReportCount'));
     }
 
-    public function create()
+    /**
+     * Menentukan tujuan redirect yang boleh diakses pengguna setelah operasi mutasi.
+     *
+     * @param  array<int, mixed>  $fallbackParams
+     */
+    private function redirectAfterMutation(Request $request, string $fallbackRoute, array $fallbackParams = []): RedirectResponse
     {
-        return view('devices.create', $this->formData());
-    }
-
-    public function store(Request $request)
-    {
-        $validated = $request->validate($this->rules(), $this->messages());
-
-        Device::create($validated);
-
-        return redirect()->route('devices.index')
-            ->with('success', 'Perangkat berhasil ditambahkan.');
-    }
-
-    public function edit(Device $device)
-    {
-        return view('devices.edit', array_merge($this->formData(), compact('device')));
-    }
-
-    public function update(Request $request, Device $device)
-    {
-        $validated = $request->validate($this->rules($device), $this->messages());
-
-        $device->update($validated);
-
-        return redirect()->route('devices.index')
-            ->with('success', 'Perangkat berhasil diperbarui.');
-    }
-
-    public function destroy(Device $device)
-    {
-        if ($device->reports()->exists()) {
-            return redirect()->route('devices.index')
-                ->with('error', 'Perangkat tidak dapat dihapus karena masih digunakan oleh data laporan kerusakan.');
+        if ($request->user()?->hasPermission('devices.view')) {
+            return to_route('devices.index');
         }
 
-        $device->delete();
-
-        return redirect()->route('devices.index')
-            ->with('success', 'Perangkat berhasil dihapus.');
+        return to_route($fallbackRoute, $fallbackParams);
     }
 
+    /**
+     * Data pendukung formulir tambah dan ubah perangkat.
+     *
+     * @return array<string, mixed>
+     */
     private function formData(): array
     {
         return [
-            'types'   => DeviceType::with('category')->orderBy('nama_jenis')->get(),
-            'rooms'   => Room::with('building')->orderBy('nama_ruangan')->get(),
+            'types' => DeviceType::with('category')->orderBy('nama_jenis')->get(),
+            'rooms' => Room::with('building')->orderBy('nama_ruangan')->get(),
             'kondisi' => Kondisi::cases(),
-        ];
-    }
-
-    private function rules(?Device $device = null): array
-    {
-        return [
-            'id_jenis'       => ['required', 'exists:device_types,id_jenis'],
-            'id_ruangan'     => ['required', 'exists:rooms,id_ruangan'],
-            'kode_aset'      => [
-                'required', 'string', 'max:50',
-                Rule::unique('devices', 'kode_aset')->ignore($device?->id_perangkat, 'id_perangkat'),
-            ],
-            'nama_perangkat' => ['required', 'string', 'max:150'],
-            'kondisi'        => ['required', Rule::enum(Kondisi::class)],
-        ];
-    }
-
-    private function messages(): array
-    {
-        return [
-            'id_jenis.required'       => 'Jenis perangkat wajib dipilih.',
-            'id_jenis.exists'         => 'Jenis perangkat yang dipilih tidak valid.',
-            'id_ruangan.required'     => 'Ruangan wajib dipilih.',
-            'id_ruangan.exists'       => 'Ruangan yang dipilih tidak valid.',
-            'kode_aset.required'      => 'Kode inventaris wajib diisi.',
-            'kode_aset.unique'        => 'Kode inventaris sudah digunakan perangkat lain.',
-            'nama_perangkat.required' => 'Nama perangkat wajib diisi.',
-            'kondisi.required'        => 'Kondisi perangkat wajib dipilih.',
-            'kondisi.enum'            => 'Kondisi perangkat tidak valid.',
         ];
     }
 }

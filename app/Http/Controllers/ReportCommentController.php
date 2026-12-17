@@ -6,6 +6,8 @@ use App\Models\Comment;
 use App\Models\Report;
 use App\Models\ReportStatus;
 use App\Models\StatusHistory;
+use App\Models\User;
+use App\Support\ReportFeedback;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,19 +21,13 @@ class ReportCommentController extends Controller
     public function create(Report $report): View|RedirectResponse
     {
         $user = auth()->user();
+        $this->ensureCanRespond($report, $user);
 
-        // 1. Pastikan pengguna yang login adalah pemilik laporan (Pelapor) atau Admin.
-        if ($report->id_pelapor !== $user->id_pengguna && ! $user->hasRole('Admin')) {
-            abort(403, 'Anda tidak memiliki hak akses untuk memberikan tanggapan pada laporan ini.');
+        if (! $this->isFinished($report)) {
+            return $this->redirectNotFinished();
         }
 
-        // 2. Pastikan status laporan adalah 'Selesai'.
-        if ($report->status?->nama_status !== 'Selesai') {
-            return redirect()->route('dashboard')
-                ->with('error', 'Tanggapan hanya dapat diberikan setelah laporan dinyatakan Selesai.');
-        }
-
-        // 3. Eager load relasi pendukung untuk ringkasan laporan dan teknisi.
+        // Relasi pendukung untuk ringkasan laporan dan teknisi.
         $report->load([
             'device.deviceType',
             'room.building',
@@ -41,7 +37,7 @@ class ReportCommentController extends Controller
             'latestAssignment.progressUpdates.documents',
         ]);
 
-        // 4. Cari tanggapan yang sudah pernah dibuat oleh pelapor untuk laporan ini (jika ada).
+        // Tanggapan yang sudah pernah dibuat pengguna untuk laporan ini (jika ada).
         $existingComment = $report->comments()
             ->where('id_pengguna', $user->id_pengguna)
             ->latest('waktu_tanggapan')
@@ -59,90 +55,27 @@ class ReportCommentController extends Controller
     public function store(Request $request, Report $report): RedirectResponse
     {
         $user = auth()->user();
+        $this->ensureCanRespond($report, $user);
 
-        // 1. Otorisasi pemilik laporan
-        if ($report->id_pelapor !== $user->id_pengguna && ! $user->hasRole('Admin')) {
-            abort(403, 'Anda tidak memiliki hak akses untuk memberikan tanggapan pada laporan ini.');
+        if (! $this->isFinished($report)) {
+            return $this->redirectNotFinished();
         }
 
-        // 2. Validasi status laporan harus Selesai
-        if ($report->status?->nama_status !== 'Selesai') {
-            return redirect()->route('dashboard')
-                ->with('error', 'Tanggapan hanya dapat diberikan pada laporan yang berstatus Selesai.');
-        }
+        $feedback = ReportFeedback::fromRequest($request);
 
-        // 3. Validasi input formulir tanggapan
-        $validated = $request->validate([
-            'kesesuaian' => ['required', 'in:sudah_sesuai,belum_sesuai'],
-            'rating' => ['required', 'integer', 'min:1', 'max:5'],
-            'komentar' => ['required', 'string', 'max:2000'],
-        ], [
-            'kesesuaian.required' => 'Pilih konfirmasi apakah perbaikan sudah sesuai atau belum.',
-            'kesesuaian.in' => 'Pilihan kesesuaian tidak valid.',
-            'rating.required' => 'Pilih penilaian layanan berupa rating bintang 1–5.',
-            'rating.integer' => 'Nilai rating tidak valid.',
-            'rating.min' => 'Rating layanan minimal 1 bintang.',
-            'rating.max' => 'Rating layanan maksimal 5 bintang.',
-            'komentar.required' => 'Komentar masukan wajib diisi.',
-            'komentar.max' => 'Komentar maksimal 2.000 karakter.',
-        ]);
+        DB::transaction(function () use ($feedback, $report, $user) {
+            Comment::kirim($user, $report, $feedback->isiTanggapan());
 
-        DB::transaction(function () use ($validated, $report, $user) {
-            // Format isi_tanggapan (Opsi B: teks terstruktur)
-            $labelKesesuaian = $validated['kesesuaian'] === 'sudah_sesuai' ? 'Sudah Sesuai' : 'Belum Sesuai';
-            $stars = str_repeat('★', (int) $validated['rating']) . str_repeat('☆', 5 - (int) $validated['rating']);
-            $isiTanggapan = sprintf(
-                "[%s] Penilaian: %s (%d/5)\n%s",
-                $labelKesesuaian,
-                $stars,
-                $validated['rating'],
-                trim($validated['komentar'])
-            );
-
-            // Simpan tanggapan via method kirim() sesuai Class Diagram
-            Comment::kirim($user, $report, $isiTanggapan);
-
-            // Tangani alur kesesuaian:
-            if ($validated['kesesuaian'] === 'belum_sesuai') {
-                // Sesuai konfirmasi: kembalikan verifikasi ke admin
-                $statusVerifikasi = ReportStatus::where('nama_status', 'Menunggu Verifikasi')->firstOrFail();
-
-                $report->update([
-                    'id_status' => $statusVerifikasi->id_status,
-                ]);
-
-                StatusHistory::create([
-                    'id_laporan' => $report->id_laporan,
-                    'id_status' => $statusVerifikasi->id_status,
-                    'id_pengubah' => $user->id_pengguna,
-                    'waktu_perubahan' => now(),
-                    'catatan_perubahan' => sprintf(
-                        'Pelapor menyatakan perbaikan belum sesuai (Rating: %d/5): "%s". Laporan dibuka kembali untuk verifikasi ulang admin.',
-                        $validated['rating'],
-                        trim($validated['komentar'])
-                    ),
-                ]);
-            } else {
-                // Sudah sesuai -> laporan ditutup/tetap berstatus Selesai, catat di riwayat
-                StatusHistory::create([
-                    'id_laporan' => $report->id_laporan,
-                    'id_status' => $report->id_status,
-                    'id_pengubah' => $user->id_pengguna,
-                    'waktu_perubahan' => now(),
-                    'catatan_perubahan' => sprintf(
-                        'Pelapor mengonfirmasi hasil perbaikan sudah sesuai (Rating: %d/5): "%s". Laporan ditutup.',
-                        $validated['rating'],
-                        trim($validated['komentar'])
-                    ),
-                ]);
+            // Belum sesuai: laporan dikembalikan ke Admin untuk verifikasi ulang.
+            // Sudah sesuai: laporan tetap Selesai (ditutup).
+            if (! $feedback->sudahSesuai) {
+                $report->update(['id_status' => $this->statusId('Menunggu Verifikasi')]);
             }
+
+            $this->recordHistory($report, $user, $feedback->catatanKirim());
         });
 
-        $message = $validated['kesesuaian'] === 'belum_sesuai'
-            ? 'Tanggapan berhasil dikirim. Laporan telah dikembalikan ke antrean Admin untuk verifikasi dan tindak lanjut perbaikan.'
-            : 'Tanggapan dan penilaian Anda berhasil disimpan. Terima kasih atas kerja samanya!';
-
-        return redirect()->route('reports.comments.create', $report)->with('success', $message);
+        return $this->redirectToForm($report, $feedback->pesanSukses());
     }
 
     /**
@@ -151,54 +84,20 @@ class ReportCommentController extends Controller
     public function update(Request $request, Report $report, Comment $comment): RedirectResponse
     {
         $user = auth()->user();
+        $this->ensureOwnsComment($report, $comment, $user, 'Anda tidak memiliki hak untuk mengubah tanggapan ini.');
 
-        // Otorisasi kepemilikan tanggapan dan laporan
-        if ($comment->id_pengguna !== $user->id_pengguna || $comment->id_laporan !== $report->id_laporan) {
-            abort(403, 'Anda tidak memiliki hak untuk mengubah tanggapan ini.');
-        }
+        $feedback = ReportFeedback::fromRequest($request);
 
-        $validated = $request->validate([
-            'kesesuaian' => ['required', 'in:sudah_sesuai,belum_sesuai'],
-            'rating' => ['required', 'integer', 'min:1', 'max:5'],
-            'komentar' => ['required', 'string', 'max:2000'],
-        ], [
-            'kesesuaian.required' => 'Pilih konfirmasi apakah perbaikan sudah sesuai atau belum.',
-            'rating.required' => 'Pilih penilaian layanan berupa rating bintang 1–5.',
-            'komentar.required' => 'Komentar masukan wajib diisi.',
-        ]);
-
-        DB::transaction(function () use ($validated, $comment, $report, $user) {
-            $labelKesesuaian = $validated['kesesuaian'] === 'sudah_sesuai' ? 'Sudah Sesuai' : 'Belum Sesuai';
-            $stars = str_repeat('★', (int) $validated['rating']) . str_repeat('☆', 5 - (int) $validated['rating']);
-            $isiTanggapan = sprintf(
-                "[%s] Penilaian: %s (%d/5)\n%s",
-                $labelKesesuaian,
-                $stars,
-                $validated['rating'],
-                trim($validated['komentar'])
-            );
-
+        DB::transaction(function () use ($feedback, $comment, $report, $user) {
             $comment->update([
-                'isi_tanggapan' => $isiTanggapan,
+                'isi_tanggapan' => $feedback->isiTanggapan(),
                 'waktu_tanggapan' => now(),
             ]);
 
-            StatusHistory::create([
-                'id_laporan' => $report->id_laporan,
-                'id_status' => $report->id_status,
-                'id_pengubah' => $user->id_pengguna,
-                'waktu_perubahan' => now(),
-                'catatan_perubahan' => sprintf(
-                    'Pelapor memperbarui tanggapan penanganan (%s, Rating: %d/5): "%s".',
-                    $labelKesesuaian,
-                    $validated['rating'],
-                    trim($validated['komentar'])
-                ),
-            ]);
+            $this->recordHistory($report, $user, $feedback->catatanPerbarui());
         });
 
-        return redirect()->route('reports.comments.create', $report)
-            ->with('success', 'Tanggapan Anda berhasil diperbarui.');
+        return $this->redirectToForm($report, 'Tanggapan Anda berhasil diperbarui.');
     }
 
     /**
@@ -207,24 +106,72 @@ class ReportCommentController extends Controller
     public function destroy(Report $report, Comment $comment): RedirectResponse
     {
         $user = auth()->user();
-
-        if ($comment->id_pengguna !== $user->id_pengguna || $comment->id_laporan !== $report->id_laporan) {
-            abort(403, 'Anda tidak memiliki hak untuk menghapus tanggapan ini.');
-        }
+        $this->ensureOwnsComment($report, $comment, $user, 'Anda tidak memiliki hak untuk menghapus tanggapan ini.');
 
         DB::transaction(function () use ($comment, $report, $user) {
             $comment->delete();
 
-            StatusHistory::create([
-                'id_laporan' => $report->id_laporan,
-                'id_status' => $report->id_status,
-                'id_pengubah' => $user->id_pengguna,
-                'waktu_perubahan' => now(),
-                'catatan_perubahan' => 'Pelapor menghapus tanggapan penanganan yang sebelumnya diberikan.',
-            ]);
+            $this->recordHistory($report, $user, 'Pelapor menghapus tanggapan penanganan yang sebelumnya diberikan.');
         });
 
-        return redirect()->route('reports.comments.create', $report)
-            ->with('success', 'Tanggapan berhasil dihapus.');
+        return $this->redirectToForm($report, 'Tanggapan berhasil dihapus.');
+    }
+
+    /**
+     * Hanya pelapor pemilik laporan atau Admin yang boleh memberi tanggapan.
+     */
+    private function ensureCanRespond(Report $report, User $user): void
+    {
+        if ($report->id_pelapor !== $user->id_pengguna && ! $user->hasRole('Admin')) {
+            abort(403, 'Anda tidak memiliki hak akses untuk memberikan tanggapan pada laporan ini.');
+        }
+    }
+
+    /**
+     * Tanggapan hanya boleh diubah/dihapus oleh penulisnya, pada laporan yang sama.
+     */
+    private function ensureOwnsComment(Report $report, Comment $comment, User $user, string $pesan): void
+    {
+        if ($comment->id_pengguna !== $user->id_pengguna || $comment->id_laporan !== $report->id_laporan) {
+            abort(403, $pesan);
+        }
+    }
+
+    /**
+     * Tanggapan hanya dapat diberikan pada laporan berstatus Selesai.
+     */
+    private function isFinished(Report $report): bool
+    {
+        return $report->status?->nama_status === 'Selesai';
+    }
+
+    private function redirectNotFinished(): RedirectResponse
+    {
+        return redirect()->route('dashboard')
+            ->with('error', 'Tanggapan hanya dapat diberikan setelah laporan dinyatakan Selesai.');
+    }
+
+    private function redirectToForm(Report $report, string $pesan): RedirectResponse
+    {
+        return redirect()->route('reports.comments.create', $report)->with('success', $pesan);
+    }
+
+    private function statusId(string $namaStatus): int
+    {
+        return ReportStatus::where('nama_status', $namaStatus)->firstOrFail()->id_status;
+    }
+
+    /**
+     * Catat riwayat status laporan (status saat ini) atas tindakan pelapor.
+     */
+    private function recordHistory(Report $report, User $user, string $catatan): void
+    {
+        StatusHistory::create([
+            'id_laporan' => $report->id_laporan,
+            'id_status' => $report->id_status,
+            'id_pengubah' => $user->id_pengguna,
+            'waktu_perubahan' => now(),
+            'catatan_perubahan' => $catatan,
+        ]);
     }
 }

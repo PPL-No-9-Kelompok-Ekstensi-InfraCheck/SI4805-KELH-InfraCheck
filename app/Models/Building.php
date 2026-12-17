@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
@@ -16,6 +17,39 @@ class Building extends Model
         'kode_gedung',
         'nama_gedung',
     ];
+
+    /**
+     * Mengambil seluruh gedung secara terurut untuk pilihan dropdown dan filter.
+     *
+     * @return Collection<int, self>
+     */
+    public static function orderedList(): Collection
+    {
+        $query = static::query();
+        $query->orderBy('kode_gedung');
+        $query->orderBy('id_gedung');
+
+        return $query->get();
+    }
+
+    /**
+     * Memeriksa keberadaan gedung dengan kunci baris untuk serialisasi penulisan ruangan.
+     */
+    public static function existsLocked(int $buildingId): bool
+    {
+        $query = static::query();
+        $query->lockForUpdate();
+
+        return $query->whereKey($buildingId)->exists();
+    }
+
+    /**
+     * Menentukan apakah gedung masih memiliki minimal satu ruangan.
+     */
+    public function hasRooms(): bool
+    {
+        return $this->rooms()->exists();
+    }
 
     /**
      * Relasi daftar ruangan yang berada pada gedung ini.

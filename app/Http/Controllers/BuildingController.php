@@ -2,44 +2,29 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\ManagesMasterData;
 use App\Http\Requests\BuildingRequest;
 use App\Models\Building;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class BuildingController extends Controller
 {
+    use ManagesMasterData;
+
     /**
      * Menampilkan daftar gedung beserta jumlah ruangan, perangkat, dan fitur pencarian.
      */
     public function index(Request $request): View
     {
-        $validated = $request->validate([
-            'q' => ['nullable', 'string', 'max:255'],
-        ], [
-            'q.string' => 'Pencarian gedung harus berupa teks.',
-            'q.max' => 'Pencarian gedung maksimal 255 karakter.',
-        ]);
-        $search = trim($validated['q'] ?? '');
+        $search = $this->extractSearchKeyword($request, 'gedung');
 
-        $buildings = Building::query()
-            ->withCount(['rooms', 'devices'])
-            ->when($search !== '', function ($query) use ($search) {
-                $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search).'%';
+        $query = Building::query();
+        $query->withCount(['rooms', 'devices']);
+        $this->applyColumnSearch($query, $search, ['kode_gedung', 'nama_gedung']);
 
-                $query->where(function ($query) use ($pattern) {
-                    $query->whereRaw("kode_gedung LIKE ? ESCAPE '!'", [$pattern])
-                        ->orWhereRaw("nama_gedung LIKE ? ESCAPE '!'", [$pattern]);
-                });
-            })
-            ->orderBy('kode_gedung')
-            ->orderBy('id_gedung')
-            ->paginate(10)
-            ->withQueryString();
+        $buildings = $this->paginateSorted($query, 'kode_gedung', 'id_gedung');
 
         return view('buildings.index', compact('buildings', 'search'));
     }
@@ -57,15 +42,15 @@ class BuildingController extends Controller
      */
     public function store(BuildingRequest $request): RedirectResponse
     {
-        try {
-            Building::create($request->validated());
-        } catch (UniqueConstraintViolationException) {
-            throw ValidationException::withMessages([
-                'kode_gedung' => 'Kode gedung sudah digunakan.',
-            ]);
-        }
+        $validated = $request->validated();
 
-        return $this->redirectAfterMutation($request, 'buildings.create')
+        $this->saveWithUniqueGuard(
+            fn () => Building::create($validated),
+            'kode_gedung',
+            'Kode gedung sudah digunakan.'
+        );
+
+        return $this->redirectAfterMutation($request, 'buildings', 'buildings.create')
             ->with('success', 'Gedung berhasil ditambahkan.');
     }
 
@@ -82,15 +67,15 @@ class BuildingController extends Controller
      */
     public function update(BuildingRequest $request, Building $building): RedirectResponse
     {
-        try {
-            $building->update($request->validated());
-        } catch (UniqueConstraintViolationException) {
-            throw ValidationException::withMessages([
-                'kode_gedung' => 'Kode gedung sudah digunakan.',
-            ]);
-        }
+        $validated = $request->validated();
 
-        return $this->redirectAfterMutation($request, 'buildings.edit', [$building])
+        $this->saveWithUniqueGuard(
+            fn () => $building->update($validated),
+            'kode_gedung',
+            'Kode gedung sudah digunakan.'
+        );
+
+        return $this->redirectAfterMutation($request, 'buildings', 'buildings.edit', [$building])
             ->with('success', 'Gedung berhasil diperbarui.');
     }
 
@@ -99,37 +84,17 @@ class BuildingController extends Controller
      */
     public function destroy(Request $request, Building $building): RedirectResponse
     {
-        $deleted = DB::transaction(function () use ($building): bool {
-            // Kunci baris induk sebelum memeriksa ruangan agar insert FK bersamaan menunggu.
-            $building = Building::query()->lockForUpdate()->findOrFail($building->getKey());
+        $deleted = $this->deleteUnreferencedRecord(
+            $building,
+            fn (Building $locked): bool => $locked->hasRooms()
+        );
 
-            if ($building->rooms()->exists()) {
-                return false;
-            }
-
-            return (bool) $building->delete();
-        });
-
-        if (! $deleted) {
-            return $this->redirectAfterMutation($request, 'dashboard')
-                ->with('error', 'Gedung tidak dapat dihapus karena masih memiliki ruangan.');
-        }
-
-        return $this->redirectAfterMutation($request, 'dashboard')
-            ->with('success', 'Gedung berhasil dihapus.');
-    }
-
-    /**
-     * Menentukan tujuan redirect yang boleh diakses pengguna setelah operasi mutasi.
-     *
-     * @param  array<int, mixed>  $fallbackParams
-     */
-    private function redirectAfterMutation(Request $request, string $fallbackRoute, array $fallbackParams = []): RedirectResponse
-    {
-        if ($request->user()?->hasPermission('buildings.view')) {
-            return to_route('buildings.index');
-        }
-
-        return to_route($fallbackRoute, $fallbackParams);
+        return $this->respondAfterDestroy(
+            $request,
+            'buildings',
+            $deleted,
+            'Gedung tidak dapat dihapus karena masih memiliki ruangan.',
+            'Gedung berhasil dihapus.'
+        );
     }
 }

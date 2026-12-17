@@ -2,29 +2,43 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Admin\Concerns\RecordsStatusHistory;
 use App\Http\Controllers\Controller;
 use App\Models\Priority;
 use App\Models\Report;
-use App\Models\StatusHistory;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class PriorityController extends Controller
 {
+    use RecordsStatusHistory;
+
+    /**
+     * Status laporan yang masih boleh diberi prioritas penanganan.
+     */
+    private const STATUS_BOLEH_DIPRIORITASKAN = [
+        'Diverifikasi',
+        'Ditugaskan',
+        'Sedang Dikerjakan',
+    ];
+
+    /**
+     * Urutan pilihan prioritas dari dampak tertinggi ke terendah.
+     */
+    private const URUTAN_PRIORITAS = [
+        'Mendesak' => 1,
+        'Tinggi' => 2,
+        'Sedang' => 3,
+        'Rendah' => 4,
+    ];
+
     /**
      * Menampilkan halaman penentuan prioritas penanganan laporan (PBI 14).
      */
     public function index(Request $request)
     {
-        $verifiedReports = Report::with(['reporter.role', 'device.deviceType', 'room.building', 'urgency', 'priority', 'status'])
-            ->whereHas('status', function ($q) {
-                $q->whereIn('nama_status', ['Diverifikasi', 'Ditugaskan', 'Sedang Dikerjakan']);
-            })
-            ->orderByRaw('CASE WHEN id_prioritas IS NULL THEN 0 ELSE 1 END ASC')
-            ->orderByDesc('waktu_verifikasi')
-            ->orderByDesc('waktu_laporan')
-            ->get();
+        $verifiedReports = $this->daftarLaporanAktif();
 
         $withoutPriorityCount = $verifiedReports->whereNull('id_prioritas')->count();
 
@@ -39,11 +53,7 @@ class PriorityController extends Controller
             $selectedReport = $verifiedReports->first();
         }
 
-        // Urutkan pilihan prioritas dari dampak tertinggi ke terendah
-        $urutanPrioritas = ['Mendesak' => 1, 'Tinggi' => 2, 'Sedang' => 3, 'Rendah' => 4];
-        $priorities = Priority::all()
-            ->sortBy(fn (Priority $p) => $urutanPrioritas[$p->nama_prioritas] ?? 99)
-            ->values();
+        $priorities = $this->daftarPrioritasTerurut();
 
         return view('admin.priority.index', compact(
             'verifiedReports',
@@ -68,9 +78,8 @@ class PriorityController extends Controller
         ]);
 
         $report = Report::with(['status', 'device'])->findOrFail($id);
-        $allowedStatuses = ['Diverifikasi', 'Ditugaskan', 'Sedang Dikerjakan'];
 
-        if (! $report->status || ! in_array($report->status->nama_status, $allowedStatuses, true)) {
+        if (! $this->bolehDitetapkanPrioritas($report)) {
             return redirect()->route('admin.priority.index')
                 ->with('error', 'Prioritas hanya dapat ditetapkan untuk laporan yang sudah diverifikasi dan masih aktif.');
         }
@@ -78,6 +87,53 @@ class PriorityController extends Controller
         $priority = Priority::findOrFail($validated['id_prioritas']);
         $alasan = trim((string) ($validated['alasan_prioritas'] ?? ''));
 
+        $this->simpanPrioritas($report, $priority, $alasan);
+
+        $namaPerangkat = $report->device->nama_perangkat ?? 'Perangkat';
+
+        return redirect()->route('admin.priority.index', ['selected' => $report->id_laporan])
+            ->with('success', "Prioritas laporan {$report->nomor_laporan} ({$namaPerangkat}) berhasil ditetapkan menjadi {$priority->nama_prioritas}.");
+    }
+
+    /**
+     * Laporan aktif yang siap diberi prioritas, yang belum diprioritaskan lebih dulu.
+     */
+    private function daftarLaporanAktif(): Collection
+    {
+        return Report::with(['reporter.role', 'device.deviceType', 'room.building', 'urgency', 'priority', 'status'])
+            ->whereHas('status', function ($q) {
+                $q->whereIn('nama_status', self::STATUS_BOLEH_DIPRIORITASKAN);
+            })
+            ->orderByRaw('CASE WHEN id_prioritas IS NULL THEN 0 ELSE 1 END ASC')
+            ->orderByDesc('waktu_verifikasi')
+            ->orderByDesc('waktu_laporan')
+            ->get();
+    }
+
+    /**
+     * Daftar prioritas terurut sesuai tingkat dampaknya.
+     */
+    private function daftarPrioritasTerurut(): Collection
+    {
+        return Priority::all()
+            ->sortBy(fn (Priority $p) => self::URUTAN_PRIORITAS[$p->nama_prioritas] ?? 99)
+            ->values();
+    }
+
+    /**
+     * Laporan boleh diprioritaskan bila statusnya termasuk status aktif.
+     */
+    private function bolehDitetapkanPrioritas(Report $report): bool
+    {
+        return $report->status
+            && in_array($report->status->nama_status, self::STATUS_BOLEH_DIPRIORITASKAN, true);
+    }
+
+    /**
+     * Menyimpan prioritas laporan beserta catatan riwayat statusnya.
+     */
+    private function simpanPrioritas(Report $report, Priority $priority, string $alasan): void
+    {
         DB::transaction(function () use ($report, $priority, $alasan) {
             $report->update([
                 'id_prioritas' => $priority->id_prioritas,
@@ -88,18 +144,7 @@ class PriorityController extends Controller
                 $catatan .= " Alasan: {$alasan}";
             }
 
-            StatusHistory::create([
-                'id_laporan' => $report->id_laporan,
-                'id_status' => $report->id_status,
-                'id_pengubah' => Auth::id(),
-                'waktu_perubahan' => now(),
-                'catatan_perubahan' => $catatan,
-            ]);
+            $this->catatRiwayatStatus($report, $report->status, $catatan);
         });
-
-        $namaPerangkat = $report->device->nama_perangkat ?? 'Perangkat';
-
-        return redirect()->route('admin.priority.index', ['selected' => $report->id_laporan])
-            ->with('success', "Prioritas laporan {$report->nomor_laporan} ({$namaPerangkat}) berhasil ditetapkan menjadi {$priority->nama_prioritas}.");
     }
 }

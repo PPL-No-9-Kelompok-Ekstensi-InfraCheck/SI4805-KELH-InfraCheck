@@ -2,23 +2,36 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Admin\Concerns\RecordsStatusHistory;
 use App\Http\Controllers\Controller;
+use App\Models\Report;
+use App\Models\ReportStatus;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use App\Models\Report;
-use App\Models\ReportStatus;
-use App\Models\StatusHistory;
 
 class VerificationController extends Controller
 {
+    use RecordsStatusHistory;
+
+    /**
+     * Relasi laporan yang ditampilkan pada antarmuka verifikasi.
+     */
+    private const RELASI_LAPORAN = [
+        'reporter.role',
+        'device.deviceType',
+        'room.building',
+        'photos',
+        'status',
+    ];
+
     /**
      * Menampilkan antarmuka verifikasi laporan kerusakan (PBI 13).
      */
     public function index(Request $request)
     {
         // Ambil seluruh laporan dengan status Menunggu Verifikasi / Diajukan
-        $pendingReports = Report::with(['reporter.role', 'device.deviceType', 'room.building', 'photos', 'status'])
+        $pendingReports = Report::with(self::RELASI_LAPORAN)
             ->whereHas('status', function ($q) {
                 $q->whereIn('nama_status', ['Menunggu Verifikasi', 'Diajukan']);
             })
@@ -26,21 +39,7 @@ class VerificationController extends Controller
             ->get();
 
         $pendingCount = $pendingReports->count();
-
-        // Tentukan laporan yang aktif dipilih di panel sebelah kanan
-        $selectedId = $request->query('selected');
-        $selectedReport = null;
-
-        if ($selectedId) {
-            $selectedReport = $pendingReports->firstWhere('id_laporan', $selectedId);
-            if (!$selectedReport) {
-                $selectedReport = Report::with(['reporter.role', 'device.deviceType', 'room.building', 'photos', 'status'])->find($selectedId);
-            }
-        }
-
-        if (!$selectedReport && $pendingReports->isNotEmpty()) {
-            $selectedReport = $pendingReports->first();
-        }
+        $selectedReport = $this->pilihLaporan($pendingReports, $request->query('selected'));
 
         return view('admin.verification.index', compact('pendingReports', 'pendingCount', 'selectedReport'));
     }
@@ -51,26 +50,20 @@ class VerificationController extends Controller
     public function verify(Request $request, $id)
     {
         $report = Report::findOrFail($id);
-
         $verifiedStatus = ReportStatus::firstOrCreate(['nama_status' => 'Diverifikasi']);
+        $catatan = $request->input('catatan_verifikasi');
+        $catatanDiisi = $request->filled('catatan_verifikasi');
 
-        DB::transaction(function () use ($report, $verifiedStatus, $request) {
-            $report->update([
-                'id_status' => $verifiedStatus->id_status,
-                'id_admin_verifikator' => Auth::id(),
-                'waktu_verifikasi' => now(),
-                'catatan_verifikasi' => $request->input('catatan_verifikasi'),
-            ]);
+        DB::transaction(function () use ($report, $verifiedStatus, $catatan, $catatanDiisi) {
+            $this->tetapkanStatusVerifikasi($report, $verifiedStatus, $catatan);
 
-            StatusHistory::create([
-                'id_laporan' => $report->id_laporan,
-                'id_status' => $verifiedStatus->id_status,
-                'id_pengubah' => Auth::id(),
-                'waktu_perubahan' => now(),
-                'catatan_perubahan' => $request->filled('catatan_verifikasi')
-                    ? 'Laporan diverifikasi oleh admin. Catatan: ' . $request->input('catatan_verifikasi')
-                    : 'Laporan telah diverifikasi oleh admin.',
-            ]);
+            $this->catatRiwayatStatus(
+                $report,
+                $verifiedStatus,
+                $catatanDiisi
+                    ? 'Laporan diverifikasi oleh admin. Catatan: '.$catatan
+                    : 'Laporan telah diverifikasi oleh admin.'
+            );
         });
 
         return redirect()->route('admin.verification.index')
@@ -94,23 +87,41 @@ class VerificationController extends Controller
         $rejectedStatus = ReportStatus::firstOrCreate(['nama_status' => 'Ditolak']);
 
         DB::transaction(function () use ($report, $rejectedStatus, $request) {
-            $report->update([
-                'id_status' => $rejectedStatus->id_status,
-                'id_admin_verifikator' => Auth::id(),
-                'waktu_verifikasi' => now(),
-                'catatan_verifikasi' => $request->catatan_verifikasi,
-            ]);
-
-            StatusHistory::create([
-                'id_laporan' => $report->id_laporan,
-                'id_status' => $rejectedStatus->id_status,
-                'id_pengubah' => Auth::id(),
-                'waktu_perubahan' => now(),
-                'catatan_perubahan' => 'Laporan ditolak. Alasan: ' . $request->catatan_verifikasi,
-            ]);
+            $this->tetapkanStatusVerifikasi($report, $rejectedStatus, $request->catatan_verifikasi);
+            $this->catatRiwayatStatus($report, $rejectedStatus, 'Laporan ditolak. Alasan: '.$request->catatan_verifikasi);
         });
 
         return redirect()->route('admin.verification.index')
             ->with('success', "Laporan {$report->nomor_laporan} telah ditolak dengan alasan yang tercatat.");
+    }
+
+    /**
+     * Menentukan laporan yang sedang dipilih pada panel verifikasi.
+     */
+    private function pilihLaporan($pendingReports, $selectedId): ?Report
+    {
+        if ($selectedId) {
+            $selected = $pendingReports->firstWhere('id_laporan', $selectedId)
+                ?? Report::with(self::RELASI_LAPORAN)->find($selectedId);
+
+            if ($selected) {
+                return $selected;
+            }
+        }
+
+        return $pendingReports->isNotEmpty() ? $pendingReports->first() : null;
+    }
+
+    /**
+     * Memperbarui kolom status dan catatan verifikasi laporan.
+     */
+    private function tetapkanStatusVerifikasi(Report $report, ReportStatus $status, mixed $catatan): void
+    {
+        $report->update([
+            'id_status' => $status->id_status,
+            'id_admin_verifikator' => Auth::id(),
+            'waktu_verifikasi' => now(),
+            'catatan_verifikasi' => $catatan,
+        ]);
     }
 }

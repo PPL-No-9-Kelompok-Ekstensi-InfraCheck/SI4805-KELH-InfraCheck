@@ -2,19 +2,18 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasReportsRelation;
 use Illuminate\Database\Eloquent\Model;
 
 class Priority extends Model
 {
+    use HasReportsRelation;
+
     protected $table = 'priorities';
+
     protected $primaryKey = 'id_prioritas';
 
     protected $fillable = [
         'nama_prioritas',
     ];
-
-    public function reports()
-    {
-        return $this->hasMany(Report::class, 'id_prioritas', 'id_prioritas');
-    }
 }

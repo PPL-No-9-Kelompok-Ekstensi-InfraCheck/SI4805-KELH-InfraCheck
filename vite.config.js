@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import laravel from 'laravel-vite-plugin';
-import { bunny } from 'laravel-vite-plugin/fonts';
+import { local } from 'laravel-vite-plugin/fonts';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
@@ -9,8 +9,15 @@ export default defineConfig({
             input: ['resources/css/app.css', 'resources/js/app.js'],
             refresh: true,
             fonts: [
-                bunny('Instrument Sans', {
-                    weights: [400, 500, 600],
+                local('Inter', {
+                    variants: [
+                        {
+                            src: 'resources/fonts/inter-latin-wght-normal.woff2',
+                            weight: '400 800',
+                            style: 'normal',
+                        },
+                    ],
+                    optimizedFallbacks: false,
                 }),
             ],
         }),

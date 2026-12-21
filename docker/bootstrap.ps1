@@ -12,13 +12,13 @@ if (-not (Test-Path "artisan")) {
 # 1. File environment
 if (-not (Test-Path ".env")) {
     Copy-Item ".env.docker" ".env"
-    Write-Host "[1/5] .env dibuat dari .env.docker"
+    Write-Host "[1/6] .env dibuat dari .env.docker"
 } else {
-    Write-Host "[1/5] .env sudah ada, dilewati"
+    Write-Host "[1/6] .env sudah ada, dilewati"
 }
 
 # 2. Nyalakan container
-Write-Host "[2/5] Menjalankan docker compose up -d ..."
+Write-Host "[2/6] Menjalankan docker compose up -d ..."
 docker compose up -d
 if ($LASTEXITCODE -ne 0) { Write-Error "docker compose up gagal."; exit 1 }
 
@@ -26,7 +26,7 @@ if ($LASTEXITCODE -ne 0) { Write-Error "docker compose up gagal."; exit 1 }
 $container = docker compose ps -q mysql
 if (-not $container) { Write-Error "Service mysql tidak ditemukan."; exit 1 }
 
-Write-Host "[3/5] Menunggu MySQL sehat ..."
+Write-Host "[3/6] Menunggu MySQL sehat ..."
 $deadline = (Get-Date).AddMinutes(3)
 while ($true) {
     $status = docker inspect --format "{{.State.Health.Status}}" $container 2>$null
@@ -39,12 +39,19 @@ while ($true) {
 }
 
 # 4. Dependency PHP
-Write-Host "[4/5] composer install ..."
+Write-Host "[4/6] composer install ..."
 docker compose exec -T app composer install --no-interaction --prefer-dist
 if ($LASTEXITCODE -ne 0) { Write-Error "composer install gagal."; exit 1 }
 
-# 5. Migrasi + seeder
-Write-Host "[5/5] php artisan migrate --seed ..."
+# 5. Build aset frontend
+Write-Host "[5/6] npm ci + npm run build ..."
+docker compose exec -T app npm ci --no-audit --no-fund
+if ($LASTEXITCODE -ne 0) { Write-Error "npm ci gagal."; exit 1 }
+docker compose exec -T app npm run build
+if ($LASTEXITCODE -ne 0) { Write-Error "npm run build gagal."; exit 1 }
+
+# 6. Migrasi + seeder
+Write-Host "[6/6] php artisan migrate --seed ..."
 docker compose exec -T app php artisan migrate --seed --no-interaction
 if ($LASTEXITCODE -ne 0) { Write-Error "migrate --seed gagal."; exit 1 }
 

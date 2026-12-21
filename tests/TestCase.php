@@ -7,6 +7,13 @@ use RuntimeException;
 
 abstract class TestCase extends BaseTestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->withoutVite();
+    }
+
     /**
      * Guard the effective configuration before Laravel sets up database traits.
      * RefreshDatabase's own hook would shadow an inherited hook in this class.

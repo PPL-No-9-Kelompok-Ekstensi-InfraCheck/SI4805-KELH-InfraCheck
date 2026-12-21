@@ -125,7 +125,18 @@ docker compose exec app composer install --no-interaction
 > sendiri. Tanpa langkah ini akan muncul error:
 > `Failed opening required '/var/www/html/vendor/autoload.php'`
 
-### 6. Inisialisasi Database & Seeder
+### 6. Build Aset Frontend
+Build CSS Tailwind dan font lokal dengan Vite:
+```bash
+docker compose exec app npm ci
+docker compose exec app npm run build
+```
+`node_modules/` dan `public/build/` tidak di-commit. Tanpa build ini halaman
+akan error `Vite manifest not found`. Saat mengubah class Tailwind di file
+Blade atau file di `resources/`, jalankan ulang `npm run build` (atau
+`npm run dev` selama pengembangan).
+
+### 7. Inisialisasi Database & Seeder
 Jalankan migrasi dan data seeder bawaan:
 ```bash
 docker compose exec app php artisan migrate --seed
@@ -178,6 +189,8 @@ git checkout -b <Nama>_Branch origin/main
 cp .env.docker .env
 docker compose up -d
 docker compose exec app composer install --no-interaction
+docker compose exec app npm ci
+docker compose exec app npm run build
 docker compose exec app php artisan migrate --seed
 ```
 
@@ -210,6 +223,20 @@ git diff --stat origin/main -- composer.lock database/migrations
 ```
 
 Jika hasilnya kosong, langkah tersebut boleh dilewati.
+
+Setelah mengubah view Blade, `resources/css`, `resources/js`, atau
+`package-lock.json`, jalankan ulang build aset frontend:
+
+```bash
+docker compose exec app npm run build
+```
+
+Karena `opcache.validate_timestamps=0` (agar cepat di bind mount Windows),
+perubahan file PHP/Blade di container baru berlaku setelah restart:
+
+```bash
+docker restart si4805_app
+```
 
 ### Tugas PM (merge ke main)
 

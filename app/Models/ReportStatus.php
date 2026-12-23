@@ -2,21 +2,20 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasReportsRelation;
 use Illuminate\Database\Eloquent\Model;
 
 class ReportStatus extends Model
 {
+    use HasReportsRelation;
+
     protected $table = 'report_statuses';
+
     protected $primaryKey = 'id_status';
 
     protected $fillable = [
         'nama_status',
     ];
-
-    public function reports()
-    {
-        return $this->hasMany(Report::class, 'id_status', 'id_status');
-    }
 
     public function statusHistories()
     {

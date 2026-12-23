@@ -60,39 +60,79 @@ class Comment extends Model
     {
         $text = (string) $this->isi_tanggapan;
 
-        // Cek jika teks berformat JSON
-        if (str_starts_with(trim($text), '{') && str_ends_with(trim($text), '}')) {
-            $json = json_decode($text, true);
-            if (is_array($json) && (isset($json['kesesuaian']) || isset($json['rating']) || isset($json['komentar']))) {
-                return [
-                    'kesesuaian' => $json['kesesuaian'] ?? null,
-                    'rating' => isset($json['rating']) ? (int) $json['rating'] : null,
-                    'komentar' => (string) ($json['komentar'] ?? ''),
-                ];
-            }
+        $dataJson = $this->parseJsonTanggapan($text);
+        if ($dataJson !== null) {
+            return $dataJson;
         }
 
-        $kesesuaian = null;
-        $rating = null;
-        $komentar = $text;
-
-        // Parsing tag kesesuaian: [Sudah Sesuai] atau [Belum Sesuai]
-        if (preg_match('/^\[(Sudah Sesuai|Belum Sesuai)\]/i', $komentar, $matches)) {
-            $kesesuaian = strtolower(str_replace(' ', '_', $matches[1]));
-            $komentar = trim(substr($komentar, strlen($matches[0])));
-        }
-
-        // Parsing rating: Penilaian: ★★★★★ (5/5) atau Rating: 5/5 atau (5/5)
-        if (preg_match('/(?:Penilaian|Rating)?\s*(?:[★☆\s]*)?\(?([1-5])\/5\)?/i', $komentar, $matches)) {
-            $rating = (int) $matches[1];
-            $komentar = trim(preg_replace('/^(?:Penilaian|Rating)?:?\s*(?:[★☆\s]*)?\(?[1-5]\/5\)?[\r\n]*/i', '', $komentar));
-        }
+        [$kesesuaian, $komentar] = $this->parseTagKesesuaian($text);
+        [$rating, $komentar] = $this->parseRating($komentar);
 
         return [
             'kesesuaian' => $kesesuaian,
             'rating' => $rating,
             'komentar' => $komentar,
         ];
+    }
+
+    /**
+     * Mengurai tanggapan berformat JSON bila valid.
+     *
+     * @return array{kesesuaian: ?string, rating: ?int, komentar: string}|null
+     */
+    private function parseJsonTanggapan(string $text): ?array
+    {
+        $trimmed = trim($text);
+
+        if (! str_starts_with($trimmed, '{') || ! str_ends_with($trimmed, '}')) {
+            return null;
+        }
+
+        $json = json_decode($text, true);
+
+        if (! is_array($json) || ! (isset($json['kesesuaian']) || isset($json['rating']) || isset($json['komentar']))) {
+            return null;
+        }
+
+        return [
+            'kesesuaian' => $json['kesesuaian'] ?? null,
+            'rating' => isset($json['rating']) ? (int) $json['rating'] : null,
+            'komentar' => (string) ($json['komentar'] ?? ''),
+        ];
+    }
+
+    /**
+     * Mengurai tag kesesuaian: [Sudah Sesuai] atau [Belum Sesuai].
+     *
+     * @return array{0: ?string, 1: string}
+     */
+    private function parseTagKesesuaian(string $teks): array
+    {
+        if (! preg_match('/^\[(Sudah Sesuai|Belum Sesuai)\]/i', $teks, $matches)) {
+            return [null, $teks];
+        }
+
+        $kesesuaian = strtolower(str_replace(' ', '_', $matches[1]));
+        $komentar = trim(substr($teks, strlen($matches[0])));
+
+        return [$kesesuaian, $komentar];
+    }
+
+    /**
+     * Mengurai rating: Penilaian: ★★★★★ (5/5) atau Rating: 5/5 atau (5/5).
+     *
+     * @return array{0: ?int, 1: string}
+     */
+    private function parseRating(string $komentar): array
+    {
+        if (! preg_match('/(?:Penilaian|Rating)?\s*(?:[★☆\s]*)?\(?([1-5])\/5\)?/i', $komentar, $matches)) {
+            return [null, $komentar];
+        }
+
+        $rating = (int) $matches[1];
+        $komentar = trim(preg_replace('/^(?:Penilaian|Rating)?:?\s*(?:[★☆\s]*)?\(?[1-5]\/5\)?[\r\n]*/i', '', $komentar));
+
+        return [$rating, $komentar];
     }
 
     public function getIsSesuaiAttribute(): ?bool
@@ -139,7 +179,7 @@ class Comment extends Model
 
         $clamped = max(0, min(5, $r));
 
-        return str_repeat('★', $clamped) . str_repeat('☆', 5 - $clamped);
+        return str_repeat('★', $clamped).str_repeat('☆', 5 - $clamped);
     }
 
     public function getKomentarBersihAttribute(): string

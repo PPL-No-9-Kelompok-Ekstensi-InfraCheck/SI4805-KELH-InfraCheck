@@ -2,73 +2,41 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Admin\Concerns\RecordsStatusHistory;
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
+use App\Models\Assignment;
 use App\Models\Report;
 use App\Models\ReportStatus;
 use App\Models\User;
-use App\Models\Assignment;
-use App\Models\StatusHistory;
+use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class AssignmentController extends Controller
 {
+    use RecordsStatusHistory;
+
+    /**
+     * Relasi laporan yang dibutuhkan pada antarmuka penugasan.
+     */
+    private const RELASI_LAPORAN = [
+        'device.deviceType.category',
+        'room.building',
+        'priority',
+        'status',
+        'reporter.role',
+        'activeAssignment.technician',
+    ];
+
     /**
      * Menampilkan antarmuka penugasan laporan kepada teknisi (PBI 15).
      */
     public function create(Request $request)
     {
-        // Ambil daftar laporan yang berstatus Diverifikasi atau Ditugaskan (untuk kemungkinan pengalihan tugas)
-        $verifiedReports = Report::with(['device.deviceType.category', 'room.building', 'priority', 'status', 'reporter.role', 'activeAssignment.technician'])
-            ->whereHas('status', function ($q) {
-                $q->whereIn('nama_status', ['Diverifikasi', 'Ditugaskan']);
-            })
-            ->orderBy('waktu_verifikasi', 'desc')
-            ->get();
-
-        // Tentukan laporan yang sedang dipilih
-        $reportId = $request->query('report_id');
-        $selectedReport = null;
-
-        if ($reportId) {
-            $selectedReport = $verifiedReports->firstWhere('id_laporan', $reportId)
-                ?? Report::with(['device.deviceType.category', 'room.building', 'priority', 'status', 'reporter.role', 'activeAssignment.technician'])->find($reportId);
-        }
-
-        if (!$selectedReport && $verifiedReports->isNotEmpty()) {
-            $selectedReport = $verifiedReports->first();
-        }
-
-        // Ambil seluruh teknisi aktif beserta jumlah tugas aktif
-        $technicians = User::whereHas('role', function ($q) {
-            $q->where('nama_peran', 'Teknisi');
-        })
-        ->where('akun_aktif', true)
-        ->withCount(['activeAssignments as active_tasks_count'])
-        ->get();
-
-        // Urutkan teknisi: Prioritaskan yang keahliannya sesuai kategori perangkat, lalu beban tugas terendah
-        if ($selectedReport && $selectedReport->device && $selectedReport->device->deviceType && $selectedReport->device->deviceType->category) {
-            $categoryName = strtolower($selectedReport->device->deviceType->category->nama_kategori);
-
-            $technicians = $technicians->sortBy(function ($tech) use ($categoryName) {
-                $unit = strtolower($tech->unit ?? '');
-                $match = 1; // Default: tidak cocok spesifik (skor lebih besar)
-
-                if (str_contains($categoryName, 'jaringan') && str_contains($unit, 'jaringan')) {
-                    $match = 0;
-                } elseif (str_contains($categoryName, 'komputer') && str_contains($unit, 'komputer')) {
-                    $match = 0;
-                } elseif (str_contains($categoryName, 'audio') || str_contains($categoryName, 'multimedia')) {
-                    if (str_contains($unit, 'audio') || str_contains($unit, 'presentasi')) {
-                        $match = 0;
-                    }
-                }
-
-                return ($match * 1000) + $tech->active_tasks_count;
-            })->values();
-        }
+        $verifiedReports = $this->daftarLaporanTerverifikasi();
+        $selectedReport = $this->pilihLaporan($verifiedReports, $request->query('report_id'));
+        $technicians = $this->daftarTeknisi($selectedReport);
 
         return view('admin.assignment.create', compact('selectedReport', 'technicians', 'verifiedReports'));
     }
@@ -87,16 +55,114 @@ class AssignmentController extends Controller
         ]);
 
         $report = Report::findOrFail($id);
+        $technician = $this->teknisiAktif($request->id_teknisi);
+        $catatan = trim((string) $request->input('catatan_penugasan', ''));
 
-        // Pastikan teknisi yang dipilih ber-peran Teknisi dan berstatus aktif
-        $technician = User::where('id_pengguna', $request->id_teknisi)
+        $this->simpanPenugasan($report, $technician, $catatan);
+
+        return redirect()->route('admin.assignment.create', ['report_id' => $report->id_laporan])
+            ->with('success', "Laporan {$report->nomor_laporan} berhasil ditugaskan kepada {$technician->nama}.");
+    }
+
+    /**
+     * Laporan berstatus Diverifikasi atau Ditugaskan (untuk kemungkinan pengalihan tugas).
+     */
+    private function daftarLaporanTerverifikasi(): Collection
+    {
+        return Report::with(self::RELASI_LAPORAN)
+            ->whereHas('status', function ($q) {
+                $q->whereIn('nama_status', ['Diverifikasi', 'Ditugaskan']);
+            })
+            ->orderBy('waktu_verifikasi', 'desc')
+            ->get();
+    }
+
+    /**
+     * Menentukan laporan yang sedang dipilih pada panel penugasan.
+     */
+    private function pilihLaporan(Collection $verifiedReports, $reportId): ?Report
+    {
+        if ($reportId) {
+            $selected = $verifiedReports->firstWhere('id_laporan', $reportId)
+                ?? Report::with(self::RELASI_LAPORAN)->find($reportId);
+
+            if ($selected) {
+                return $selected;
+            }
+        }
+
+        return $verifiedReports->isNotEmpty() ? $verifiedReports->first() : null;
+    }
+
+    /**
+     * Seluruh teknisi aktif beserta jumlah tugas aktif, diurutkan sesuai kecocokan kategori.
+     */
+    private function daftarTeknisi(?Report $selectedReport): Collection
+    {
+        $technicians = User::whereHas('role', function ($q) {
+            $q->where('nama_peran', 'Teknisi');
+        })
+            ->where('akun_aktif', true)
+            ->withCount(['activeAssignments as active_tasks_count'])
+            ->get();
+
+        $categoryName = $selectedReport?->device?->deviceType?->category?->nama_kategori;
+
+        if ($categoryName === null) {
+            return $technicians;
+        }
+
+        $kategori = strtolower($categoryName);
+
+        return $technicians->sortBy(function ($tech) use ($kategori) {
+            $unit = strtolower($tech->unit ?? '');
+            $match = $this->skorKecocokanKategori($kategori, $unit);
+
+            return ($match * 1000) + $tech->active_tasks_count;
+        })->values();
+    }
+
+    /**
+     * Skor kecocokan kategori perangkat dengan unit teknisi (0 = cocok).
+     */
+    private function skorKecocokanKategori(string $kategori, string $unit): int
+    {
+        if (str_contains($kategori, 'jaringan') && str_contains($unit, 'jaringan')) {
+            return 0;
+        }
+
+        if (str_contains($kategori, 'komputer') && str_contains($unit, 'komputer')) {
+            return 0;
+        }
+
+        if (str_contains($kategori, 'audio') || str_contains($kategori, 'multimedia')) {
+            if (str_contains($unit, 'audio') || str_contains($unit, 'presentasi')) {
+                return 0;
+            }
+        }
+
+        return 1;
+    }
+
+    /**
+     * Teknisi aktif dengan peran Teknisi.
+     */
+    private function teknisiAktif($idTeknisi): User
+    {
+        return User::where('id_pengguna', $idTeknisi)
             ->whereHas('role', function ($q) {
                 $q->where('nama_peran', 'Teknisi');
             })
             ->where('akun_aktif', true)
             ->firstOrFail();
+    }
 
-        DB::transaction(function () use ($report, $technician, $request) {
+    /**
+     * Menyimpan penugasan baru beserta pembaruan status dan riwayatnya.
+     */
+    private function simpanPenugasan(Report $report, User $technician, string $catatan): void
+    {
+        DB::transaction(function () use ($report, $technician, $catatan) {
             $assignedStatus = ReportStatus::firstOrCreate(['nama_status' => 'Ditugaskan']);
 
             // Aturan Bisnis: Hanya 1 penugasan aktif per laporan.
@@ -105,7 +171,6 @@ class AssignmentController extends Controller
                 ->where('status_penugasan', 'aktif')
                 ->update(['status_penugasan' => 'dialihkan']);
 
-            // Buat penugasan baru berstatus aktif
             Assignment::create([
                 'id_laporan' => $report->id_laporan,
                 'id_teknisi' => $technician->id_pengguna,
@@ -114,27 +179,16 @@ class AssignmentController extends Controller
                 'status_penugasan' => 'aktif',
             ]);
 
-            // Perbarui status laporan menjadi 'Ditugaskan'
             $report->update([
                 'id_status' => $assignedStatus->id_status,
             ]);
 
-            // Buat catatan audit trail di status_histories
             $historyNote = "Ditugaskan ke {$technician->nama}";
-            if ($request->filled('catatan_penugasan')) {
-                $historyNote .= ", jadwal perbaikan: " . $request->input('catatan_penugasan');
+            if ($catatan !== '') {
+                $historyNote .= ', jadwal perbaikan: '.$catatan;
             }
 
-            StatusHistory::create([
-                'id_laporan' => $report->id_laporan,
-                'id_status' => $assignedStatus->id_status,
-                'id_pengubah' => Auth::id(),
-                'waktu_perubahan' => now(),
-                'catatan_perubahan' => $historyNote,
-            ]);
+            $this->catatRiwayatStatus($report, $assignedStatus, $historyNote);
         });
-
-        return redirect()->route('admin.assignment.create', ['report_id' => $report->id_laporan])
-            ->with('success', "Laporan {$report->nomor_laporan} berhasil ditugaskan kepada {$technician->nama}.");
     }
 }

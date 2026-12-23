@@ -2,11 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToAssignment;
 use Illuminate\Database\Eloquent\Model;
 
 class RepairProgress extends Model
 {
+    use BelongsToAssignment;
+
     protected $table = 'repair_progress';
+
     protected $primaryKey = 'id_progres';
 
     protected $fillable = [
@@ -22,11 +26,6 @@ class RepairProgress extends Model
             'waktu_progres' => 'datetime',
             'persentase' => 'integer',
         ];
-    }
-
-    public function assignment()
-    {
-        return $this->belongsTo(Assignment::class, 'id_penugasan', 'id_penugasan');
     }
 
     public function documents()

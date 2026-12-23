@@ -38,14 +38,13 @@ class AccessController extends Controller
         $roles = Role::with('permissions')->orderBy('id_peran')->get();
         $permissions = Permission::orderBy('id_hak_akses')->get()->keyBy('kode');
 
-        $selected = $roles->mapWithKeys(
-            fn (Role $role) => [
-                (int) $role->id_peran => $role->permissions
-                    ->pluck('id_hak_akses')
-                    ->map(fn ($id) => (int) $id)
-                    ->all(),
-            ]
-        );
+        $selected = [];
+        foreach ($roles as $role) {
+            $selected[(int) $role->id_peran] = $role->permissions
+                ->pluck('id_hak_akses')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+        }
 
         [$lockedCells, $blockedCells] = $this->cellRules($roles);
 
@@ -101,8 +100,7 @@ class AccessController extends Controller
      */
     private function cellRules($roles): array
     {
-        $adminRoleId = Role::where('nama_peran', self::ADMIN_ROLE)->value('id_peran');
-        $adminRoleId = $adminRoleId === null ? null : (int) $adminRoleId;
+        $adminRoleId = $this->adminRoleId();
 
         $lockedCells = [];
         $blockedCells = [];
@@ -134,42 +132,70 @@ class AccessController extends Controller
     {
         $mandatoryIds = $this->permissionIds(self::ALWAYS_GRANTED);
         $adminOnlyIds = $this->permissionIds(self::ADMIN_ONLY);
-
-        $adminRoleId = Role::where('nama_peran', self::ADMIN_ROLE)->value('id_peran');
-        $adminRoleId = $adminRoleId === null ? null : (int) $adminRoleId;
+        $adminRoleId = $this->adminRoleId();
 
         foreach ($roles as $role) {
             $roleId = (int) $role->id_peran;
             $ids = $submitted[$roleId] ?? [];
 
-            foreach ($mandatoryIds as $permissionId) {
-                if (! in_array($permissionId, $ids, true)) {
-                    throw ValidationException::withMessages([
-                        'permissions' => 'Hak akses "Lihat Dashboard" wajib dimiliki setiap role dan tidak dapat dicabut.',
-                    ]);
-                }
-            }
-
-            if ($adminRoleId !== null && $roleId === $adminRoleId) {
-                foreach ($adminOnlyIds as $permissionId) {
-                    if (! in_array($permissionId, $ids, true)) {
-                        throw ValidationException::withMessages([
-                            'permissions' => 'Hak akses "Lihat" dan "Ubah" pada modul Hak Akses untuk role Admin tidak dapat dicabut.',
-                        ]);
-                    }
-                }
-
-                continue;
-            }
-
-            foreach ($adminOnlyIds as $permissionId) {
-                if (in_array($permissionId, $ids, true)) {
-                    throw ValidationException::withMessages([
-                        'permissions' => 'Hak akses modul Hak Akses hanya dapat dimiliki role Admin.',
-                    ]);
-                }
-            }
+            $this->ensureMandatoryPermissionsPresent($ids, $mandatoryIds);
+            $this->ensureAdminOnlyPermissionsValid($roleId, $adminRoleId, $ids, $adminOnlyIds);
         }
+    }
+
+    /**
+     * Memastikan seluruh permission wajib dimiliki oleh role terkait.
+     *
+     * @param  list<int>  $submittedIds
+     * @param  list<int>  $mandatoryIds
+     *
+     * @throws ValidationException
+     */
+    private function ensureMandatoryPermissionsPresent(array $submittedIds, array $mandatoryIds): void
+    {
+        if (array_diff($mandatoryIds, $submittedIds) !== []) {
+            throw ValidationException::withMessages([
+                'permissions' => 'Hak akses "Lihat Dashboard" wajib dimiliki setiap role dan tidak dapat dicabut.',
+            ]);
+        }
+    }
+
+    /**
+     * Memastikan permission khusus Admin hanya dimiliki oleh role Admin.
+     *
+     * @param  list<int>  $submittedIds
+     * @param  list<int>  $adminOnlyIds
+     *
+     * @throws ValidationException
+     */
+    private function ensureAdminOnlyPermissionsValid(
+        int $roleId,
+        ?int $adminRoleId,
+        array $submittedIds,
+        array $adminOnlyIds
+    ): void {
+        if ($adminRoleId !== null && $roleId === $adminRoleId) {
+            if (array_diff($adminOnlyIds, $submittedIds) !== []) {
+                throw ValidationException::withMessages([
+                    'permissions' => 'Hak akses "Lihat" dan "Ubah" pada modul Hak Akses untuk role Admin tidak dapat dicabut.',
+                ]);
+            }
+
+            return;
+        }
+
+        if (array_intersect($adminOnlyIds, $submittedIds) !== []) {
+            throw ValidationException::withMessages([
+                'permissions' => 'Hak akses modul Hak Akses hanya dapat dimiliki role Admin.',
+            ]);
+        }
+    }
+
+    private function adminRoleId(): ?int
+    {
+        $adminRoleId = Role::where('nama_peran', self::ADMIN_ROLE)->value('id_peran');
+
+        return $adminRoleId === null ? null : (int) $adminRoleId;
     }
 
     /**
@@ -180,12 +206,9 @@ class AccessController extends Controller
      */
     private function permissionIds(array $codes): array
     {
-        return Permission::query()
-            ->whereIn('kode', $codes)
-            ->pluck('id_hak_akses')
-            ->map(fn ($id) => (int) $id)
-            ->values()
-            ->all();
+        $ids = Permission::query()->whereIn('kode', $codes)->pluck('id_hak_akses')->all();
+
+        return array_map('intval', $ids);
     }
 
     /**

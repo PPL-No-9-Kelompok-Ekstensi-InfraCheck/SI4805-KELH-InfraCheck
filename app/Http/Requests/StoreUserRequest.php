@@ -2,13 +2,14 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\HasIndonesianValidationMessages;
 use App\Http\Requests\Concerns\RestrictsAssignableRoles;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class StoreUserRequest extends FormRequest
 {
+    use HasIndonesianValidationMessages;
     use RestrictsAssignableRoles;
 
     /**
@@ -27,16 +28,11 @@ class StoreUserRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
-            'nama' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')],
-            'nim_nip' => ['nullable', 'string', 'max:255', Rule::unique('users', 'nim_nip')],
+        return array_merge($this->userIdentityRules(), [
             'id_peran' => $this->roleAssignmentRules(),
             'password' => ['required', 'string', 'min:8', 'confirmed'],
-            'unit' => ['nullable', 'string', 'max:255'],
-            'kontak' => ['nullable', 'string', 'max:255'],
             'akun_aktif' => ['sometimes', 'boolean'],
-        ];
+        ]);
     }
 
     /**
@@ -46,20 +42,10 @@ class StoreUserRequest extends FormRequest
      */
     public function messages(): array
     {
-        return [
-            'nama.required' => 'Nama pengguna wajib diisi.',
-            'nama.max' => 'Nama pengguna maksimal 255 karakter.',
-            'email.required' => 'Email wajib diisi.',
-            'email.email' => 'Format email tidak valid.',
-            'email.unique' => 'Email sudah digunakan oleh pengguna lain.',
-            'nim_nip.unique' => 'NIM/NIP sudah digunakan oleh pengguna lain.',
-            'id_peran.required' => 'Role wajib dipilih.',
-            'id_peran.exists' => 'Role yang dipilih tidak tersedia.',
-            'id_peran.not_in' => 'Anda tidak dapat menetapkan role Admin.',
-            'id_peran.in' => 'Role yang dipilih memiliki hak akses lebih luas daripada hak akses Anda.',
-            'password.required' => 'Password wajib diisi saat membuat pengguna baru.',
-            'password.min' => 'Password minimal 8 karakter.',
-            'password.confirmed' => 'Konfirmasi password tidak cocok.',
-        ];
+        return array_merge(
+            $this->userIdentityMessages('Nama pengguna'),
+            $this->roleAssignmentMessages(),
+            $this->passwordMessages('Password', 'Password wajib diisi saat membuat pengguna baru.')
+        );
     }
 }

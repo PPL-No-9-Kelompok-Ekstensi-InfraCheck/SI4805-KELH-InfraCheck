@@ -2,11 +2,14 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\HasIndonesianValidationMessages;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdatePasswordRequest extends FormRequest
 {
+    use HasIndonesianValidationMessages;
+
     /**
      * Menentukan apakah pengguna yang mengirim request boleh mengubah password.
      *
@@ -44,13 +47,13 @@ class UpdatePasswordRequest extends FormRequest
      */
     public function messages(): array
     {
-        return [
-            'current_password.required' => 'Password lama wajib diisi.',
-            'current_password.current_password' => 'Password lama tidak sesuai.',
-            'password.required' => 'Password baru wajib diisi.',
-            'password.min' => 'Password baru minimal 8 karakter.',
-            'password.confirmed' => 'Konfirmasi password baru tidak cocok.',
-            'password.different' => 'Password baru harus berbeda dari password lama.',
-        ];
+        return array_merge(
+            [
+                'current_password.required' => 'Password lama wajib diisi.',
+                'current_password.current_password' => 'Password lama tidak sesuai.',
+                'password.different' => 'Password baru harus berbeda dari password lama.',
+            ],
+            $this->passwordMessages('Password baru', 'Password baru wajib diisi.')
+        );
     }
 }

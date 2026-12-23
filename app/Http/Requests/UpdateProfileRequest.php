@@ -2,12 +2,14 @@
 
 namespace App\Http\Requests;
 
+use App\Http\Requests\Concerns\HasIndonesianValidationMessages;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class UpdateProfileRequest extends FormRequest
 {
+    use HasIndonesianValidationMessages;
+
     /**
      * Menentukan apakah pengguna yang mengirim request boleh mengubah profilnya.
      *
@@ -26,26 +28,7 @@ class UpdateProfileRequest extends FormRequest
      */
     public function rules(): array
     {
-        $userId = $this->user()?->id_pengguna;
-
-        return [
-            'nama' => ['required', 'string', 'max:255'],
-            'email' => [
-                'required',
-                'string',
-                'email',
-                'max:255',
-                Rule::unique('users', 'email')->ignore($userId, 'id_pengguna'),
-            ],
-            'nim_nip' => [
-                'nullable',
-                'string',
-                'max:255',
-                Rule::unique('users', 'nim_nip')->ignore($userId, 'id_pengguna'),
-            ],
-            'unit' => ['nullable', 'string', 'max:255'],
-            'kontak' => ['nullable', 'string', 'max:255'],
-        ];
+        return $this->userIdentityRules($this->user()?->id_pengguna);
     }
 
     /**
@@ -55,17 +38,6 @@ class UpdateProfileRequest extends FormRequest
      */
     public function messages(): array
     {
-        return [
-            'nama.required' => 'Nama wajib diisi.',
-            'nama.max' => 'Nama maksimal 255 karakter.',
-            'email.required' => 'Email wajib diisi.',
-            'email.email' => 'Format email tidak valid.',
-            'email.max' => 'Email maksimal 255 karakter.',
-            'email.unique' => 'Email sudah digunakan oleh pengguna lain.',
-            'nim_nip.max' => 'NIM/NIP maksimal 255 karakter.',
-            'nim_nip.unique' => 'NIM/NIP sudah digunakan oleh pengguna lain.',
-            'unit.max' => 'Unit maksimal 255 karakter.',
-            'kontak.max' => 'Kontak maksimal 255 karakter.',
-        ];
+        return $this->userIdentityMessages('Nama', includeOptionalMax: true);
     }
 }

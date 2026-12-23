@@ -3,21 +3,24 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreReportRequest;
-use App\Models\Device;
+use App\Http\Requests\UpdateReportRequest;
 use App\Models\Report;
-use App\Models\ReportPhoto;
-use App\Models\ReportStatus;
-use App\Models\UrgencyLevel;
-use Illuminate\Database\Eloquent\Builder;
+use App\Services\ReportProgressService;
+use App\Services\ReportQueryService;
+use App\Services\ReportSubmissionService;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 class ReportController extends Controller
 {
+    public function __construct(
+        private readonly ReportQueryService $queryService,
+        private readonly ReportProgressService $progressService,
+        private readonly ReportSubmissionService $submissionService,
+    ) {}
+
     /**
      * Menampilkan daftar laporan kerusakan milik Pelapor yang sedang login.
      */
@@ -28,59 +31,23 @@ class ReportController extends Controller
         $filterUrgensi = trim((string) $request->query('urgensi', ''));
         $kataKunci = trim((string) $request->query('cari', ''));
 
-        $laporan = Report::with(['device.room.building', 'status', 'urgency', 'assignments.progressUpdates'])
-            ->milikPelapor($pelapor->id_pengguna)
-            ->denganStatus($filterStatus)
-            ->denganUrgensi($filterUrgensi)
-            ->when($kataKunci !== '', function (Builder $query) use ($kataKunci) {
-                $query->where(function (Builder $subQuery) use ($kataKunci) {
-                    $pola = '%' . $kataKunci . '%';
+        $laporan = $this->queryService->daftarUntukPelapor(
+            $pelapor->id_pengguna,
+            $filterStatus,
+            $filterUrgensi,
+            $kataKunci,
+        );
+        $ringkasan = $this->queryService->ringkasanUntukPelapor($pelapor->id_pengguna);
+        $opsiFilter = $this->queryService->ambilOpsiFilter();
 
-                    $subQuery->where('deskripsi_kerusakan', 'like', $pola)
-                        ->orWhereHas('device', function (Builder $perangkatQuery) use ($pola) {
-                            $perangkatQuery->where('nama_perangkat', 'like', $pola)
-                                ->orWhere('kode_aset', 'like', $pola);
-                        });
-
-                    // Mendukung pencarian nomor laporan lengkap (mis. LP-2026-0012) maupun angka ID
-                    if (preg_match('/^LP-\d{4}-(\d+)$/i', $kataKunci, $cocok) === 1) {
-                        $subQuery->orWhere('id_laporan', (int) $cocok[1]);
-                    } elseif (ctype_digit($kataKunci)) {
-                        $subQuery->orWhere('id_laporan', (int) $kataKunci);
-                    }
-                });
-            })
-            ->orderByDesc('waktu_laporan')
-            ->orderByDesc('id_laporan')
-            ->paginate(10)
-            ->withQueryString();
-
-        // Ringkasan laporan milik pelapor untuk kartu statistik (tidak terpengaruh filter)
-        $seluruhLaporan = Report::with('status')
-            ->milikPelapor($pelapor->id_pengguna)
-            ->get();
-
-        $ringkasan = [
-            'total' => $seluruhLaporan->count(),
-            'aktif' => $seluruhLaporan->filter(
-                fn ($item) => in_array($item->status?->nama_status, Report::STATUS_AKTIF, true)
-            )->count(),
-            'selesai' => $seluruhLaporan->where('status.nama_status', 'Selesai')->count(),
-            'ditolak' => $seluruhLaporan->whereIn('status.nama_status', ['Ditolak', 'Dibatalkan'])->count(),
-        ];
-
-        $daftarStatus = ReportStatus::orderBy('id_status')->get();
-        $daftarUrgensi = UrgencyLevel::orderBy('id_urgensi')->get();
-
-        return view('reports.index', compact(
-            'laporan',
-            'ringkasan',
-            'daftarStatus',
-            'daftarUrgensi',
-            'filterStatus',
-            'filterUrgensi',
-            'kataKunci',
-        ))->with('halamanAktif', 'reports.index');
+        return view('reports.index', array_merge($opsiFilter, [
+            'laporan' => $laporan,
+            'ringkasan' => $ringkasan,
+            'filterStatus' => $filterStatus,
+            'filterUrgensi' => $filterUrgensi,
+            'kataKunci' => $kataKunci,
+            'halamanAktif' => 'reports.index',
+        ]));
     }
 
     /**
@@ -88,84 +55,26 @@ class ReportController extends Controller
      */
     public function show(Report $laporan)
     {
-        if (Auth::user()?->hasRole(['Admin', 'Pimpinan'])) {
-            return app(ReportStatusController::class)->show($laporan);
+        $pengguna = Auth::user();
+
+        if ($pengguna !== null && $pengguna->hasRole(['Admin', 'Pimpinan'])) {
+            $statusController = app(ReportStatusController::class);
+
+            return $statusController->show($laporan);
         }
 
-        // Pelapor hanya boleh memantau laporan miliknya sendiri
-        abort_unless(
-            (int) $laporan->id_pelapor === (int) Auth::id(),
-            403,
-            'Anda tidak berhak melihat laporan milik pengguna lain.'
-        );
+        $this->pastikanPemilikLaporan($laporan, 'Anda tidak berhak melihat laporan milik pengguna lain.');
 
-        $laporan->load([
-            'device.deviceType',
-            'device.room.building',
-            'status',
-            'urgency',
-            'priority',
-            'reporter',
-            'verifier',
-            'photos',
-            'assignments.technician',
-            'assignments.schedule',
-            'assignments.progressUpdates',
-            'statusHistories' => fn ($query) => $query->with(['status', 'changer'])->orderBy('waktu_perubahan'),
+        $this->progressService->muatDetailLaporan($laporan);
+        $penugasan = $this->progressService->ambilPenugasanTerbaru($laporan);
+        $progres = $this->progressService->susunProgres($laporan);
+
+        return view('reports.show', [
+            'laporan' => $laporan,
+            'penugasan' => $penugasan,
+            'progres' => $progres,
+            'halamanAktif' => 'reports.show',
         ]);
-
-        // Penugasan terakhir dipakai sebagai sumber informasi teknisi dan progres
-        $penugasan = $laporan->assignments->sortByDesc('waktu_penugasan')->first();
-        $progres = $this->susunProgres($laporan);
-
-        return view('reports.show', compact('laporan', 'penugasan', 'progres'))
-            ->with('halamanAktif', 'reports.show');
-    }
-
-    /**
-     * Menyusun indikator tahapan, persentase, dan riwayat status laporan.
-     */
-    private function susunProgres(Report $laporan): array
-    {
-        $namaStatus = $laporan->status?->nama_status;
-        $statusPenutup = in_array($namaStatus, ['Ditolak', 'Dibatalkan'], true);
-        $indeksAktif = array_search($namaStatus, Report::TAHAPAN_STATUS, true);
-
-        $persentase = $laporan->persentase_progres;
-
-        $riwayat = $laporan->statusHistories->values();
-
-        // Riwayat status mungkin belum tercatat; tampilkan pengajuan sebagai titik awal
-        if ($riwayat->isEmpty()) {
-            $riwayat = collect([(object) [
-                'status' => $laporan->status,
-                'changer' => null,
-                'waktu_perubahan' => $laporan->waktu_laporan,
-                'catatan_perubahan' => 'Laporan kerusakan diajukan melalui sistem.',
-            ]]);
-        }
-
-        $tahapan = [];
-        foreach (Report::TAHAPAN_STATUS as $indeks => $namaTahap) {
-            $perubahan = $laporan->statusHistories->first(
-                fn ($item) => $item->status?->nama_status === $namaTahap
-            );
-
-            $tahapan[] = [
-                'nama' => $namaTahap,
-                'waktu' => $perubahan?->waktu_perubahan,
-                'catatan' => $perubahan?->catatan_perubahan,
-                'tercapai' => is_int($indeksAktif) && $indeks <= $indeksAktif,
-                'aktif' => is_int($indeksAktif) && $indeks === $indeksAktif,
-            ];
-        }
-
-        return [
-            'persentase' => max(0, min(100, $persentase)),
-            'tahapan' => $tahapan,
-            'riwayat' => $riwayat,
-            'statusPenutup' => $statusPenutup,
-        ];
     }
 
     /**
@@ -173,14 +82,7 @@ class ReportController extends Controller
      */
     public function create()
     {
-        // Perangkat beserta relasi lokasinya untuk dropdown pilihan perangkat
-        $devices = Device::with(['deviceType', 'room.building'])
-            ->orderBy('nama_perangkat')
-            ->get();
-
-        $urgensiLevels = UrgencyLevel::orderBy('id_urgensi')->get();
-
-        return view('reports.create', compact('devices', 'urgensiLevels'));
+        return view('reports.create', $this->queryService->ambilOpsiFormulir());
     }
 
     /**
@@ -198,17 +100,22 @@ class ReportController extends Controller
             ? (int) $request->input('kecualikan_laporan')
             : null;
 
-        $laporanAktif = $this->cariLaporanAktif((int) $request->input('id_perangkat'), $kecualikanId);
+        $laporanAktif = $this->queryService->cariLaporanAktif(
+            (int) $request->input('id_perangkat'),
+            $kecualikanId,
+        );
 
-        if (!$laporanAktif) {
+        if (! $laporanAktif) {
             return response()->json(['duplikat' => false]);
         }
+
+        $statusAktif = $laporanAktif->status;
 
         return response()->json([
             'duplikat' => true,
             'id_laporan' => $laporanAktif->id_laporan,
             'nomor_laporan' => $laporanAktif->nomor_laporan,
-            'nama_status' => $laporanAktif->status->nama_status,
+            'nama_status' => $statusAktif->nama_status,
         ]);
     }
 
@@ -217,145 +124,52 @@ class ReportController extends Controller
      */
     public function edit(Report $laporan)
     {
-        abort_unless(
-            (int) $laporan->id_pelapor === (int) Auth::id(),
-            403,
-            'Anda tidak berhak memperbarui laporan milik pengguna lain.'
-        );
+        $this->pastikanPemilikLaporan($laporan, 'Anda tidak berhak memperbarui laporan milik pengguna lain.');
 
         $laporan->load(['status', 'photos', 'device.deviceType', 'device.room.building']);
 
-        if (! $laporan->dapatDiperbarui()) {
-            return redirect()
-                ->route('reports.show', $laporan->id_laporan)
-                ->with(
-                    'error',
-                    'Laporan tidak dapat diperbarui karena statusnya sudah "' . ($laporan->status?->nama_status ?? 'diproses') . '". Pembaruan hanya diizinkan saat status masih Menunggu Verifikasi.'
-                );
+        $penolakan = $this->tolakJikaTidakDapatDiperbarui($laporan);
+        if ($penolakan !== null) {
+            return $penolakan;
         }
 
-        $devices = Device::with(['deviceType', 'room.building'])
-            ->orderBy('nama_perangkat')
-            ->get();
+        $opsiFormulir = $this->queryService->ambilOpsiFormulir();
 
-        $urgensiLevels = UrgencyLevel::orderBy('id_urgensi')->get();
-
-        return view('reports.edit', compact('laporan', 'devices', 'urgensiLevels'))
-            ->with('halamanAktif', 'reports.edit');
+        return view('reports.edit', array_merge($opsiFormulir, [
+            'laporan' => $laporan,
+            'halamanAktif' => 'reports.edit',
+        ]));
     }
 
     /**
      * Memperbarui informasi laporan kerusakan beserta foto dokumentasinya (PBI 12).
      */
-    public function update(Request $request, Report $laporan)
+    public function update(UpdateReportRequest $request, Report $laporan)
     {
-        abort_unless(
-            (int) $laporan->id_pelapor === (int) Auth::id(),
-            403,
-            'Anda tidak berhak memperbarui laporan milik pengguna lain.'
-        );
-
-        $laporan->loadMissing('status');
-
-        if (! $laporan->dapatDiperbarui()) {
-            return redirect()
-                ->route('reports.show', $laporan->id_laporan)
-                ->with(
-                    'error',
-                    'Laporan tidak dapat diperbarui karena statusnya sudah "' . ($laporan->status?->nama_status ?? 'diproses') . '". Pembaruan hanya diizinkan saat status masih Menunggu Verifikasi.'
-                );
+        $penolakan = $this->tolakJikaTidakDapatDiperbarui($laporan);
+        if ($penolakan !== null) {
+            return $penolakan;
         }
 
-        $data = $request->validate([
-            'id_perangkat' => ['required', 'integer', 'exists:devices,id_perangkat'],
-            'id_urgensi' => ['required', 'integer', 'exists:urgency_levels,id_urgensi'],
-            'deskripsi_kerusakan' => ['required', 'string', 'min:10', 'max:5000'],
-            'hapus_foto' => ['nullable', 'array'],
-            'hapus_foto.*' => ['integer'],
-            'foto' => ['nullable', 'array', 'max:5'],
-            'foto.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
-        ], [
-            'id_perangkat.required' => 'Perangkat wajib dipilih.',
-            'id_perangkat.exists' => 'Perangkat yang dipilih tidak ditemukan.',
-            'id_urgensi.required' => 'Tingkat urgensi wajib dipilih.',
-            'id_urgensi.exists' => 'Tingkat urgensi yang dipilih tidak valid.',
-            'deskripsi_kerusakan.required' => 'Deskripsi kerusakan wajib diisi.',
-            'deskripsi_kerusakan.min' => 'Deskripsi kerusakan minimal :min karakter.',
-            'deskripsi_kerusakan.max' => 'Deskripsi kerusakan maksimal :max karakter.',
-            'hapus_foto.array' => 'Daftar foto yang akan dihapus tidak valid.',
-            'hapus_foto.*.integer' => 'Identitas foto yang akan dihapus tidak valid.',
-            'foto.max' => 'Maksimal :max foto dokumentasi yang dapat diunggah.',
-            'foto.*.image' => 'Berkas harus berupa gambar.',
-            'foto.*.mimes' => 'Format foto harus JPG, JPEG, PNG, atau WEBP.',
-            'foto.*.max' => 'Ukuran setiap foto maksimal 2 MB.',
-        ]);
+        $data = $request->validated();
+        $idPerangkat = (int) $data['id_perangkat'];
 
-        // Deteksi laporan ganda pada perangkat lain (kecualikan laporan ini sendiri)
-        if ($this->cariLaporanAktif((int) $data['id_perangkat'], (int) $laporan->id_laporan)) {
-            return back()
-                ->withInput()
-                ->withErrors([
-                    'id_perangkat' => 'Perangkat ini masih memiliki laporan aktif yang sedang ditangani. Silakan pilih perangkat lain.',
-                ]);
+        if ($this->queryService->cariLaporanAktif($idPerangkat, (int) $laporan->id_laporan)) {
+            return $this->kembaliDenganError(
+                'id_perangkat',
+                'Perangkat ini masih memiliki laporan aktif yang sedang ditangani. Silakan pilih perangkat lain.',
+            );
         }
 
-        // Hitung sisa foto milik laporan ini setelah penghapusan dan pastikan total maksimal 5 foto
         $idFotoDihapus = array_map('intval', $data['hapus_foto'] ?? []);
-        $fotoYangDihapus = $laporan->photos()
-            ->whereIn('id_foto', $idFotoDihapus)
-            ->get();
+        $fotoBaru = Arr::wrap($request->file('foto', []));
+        $galatFoto = $this->submissionService->perbaruiLaporan($laporan, $data, $idFotoDihapus, $fotoBaru);
 
-        $jumlahFotoTersisa = $laporan->photos()->count() - $fotoYangDihapus->count();
-        $fotoBaru = $request->file('foto', []);
-        $jumlahFotoBaru = is_array($fotoBaru) ? count($fotoBaru) : 0;
-
-        if (($jumlahFotoTersisa + $jumlahFotoBaru) > 5) {
-            $sisaSlot = max(0, 5 - $jumlahFotoTersisa);
-
-            return back()
-                ->withInput()
-                ->withErrors([
-                    'foto' => 'Total foto dokumentasi pada laporan maksimal 5 foto. Anda masih memiliki ' . $jumlahFotoTersisa . ' foto, sehingga hanya dapat mengunggah maksimal ' . $sisaSlot . ' foto tambahan.',
-                ]);
+        if ($galatFoto !== null) {
+            return $this->kembaliDenganError('foto', $galatFoto);
         }
 
-        $perangkat = Device::findOrFail($data['id_perangkat']);
-        $berkasLamaUntukDihapus = $fotoYangDihapus->pluck('lokasi_berkas')->all();
-
-        DB::transaction(function () use ($request, $laporan, $data, $perangkat, $fotoYangDihapus) {
-            $laporan->update([
-                'id_perangkat' => $perangkat->id_perangkat,
-                'id_ruangan' => $perangkat->id_ruangan,
-                'id_urgensi' => $data['id_urgensi'],
-                'deskripsi_kerusakan' => $data['deskripsi_kerusakan'],
-            ]);
-
-            // Hapus catatan foto yang ditandai untuk dihapus
-            if ($fotoYangDihapus->isNotEmpty()) {
-                $laporan->photos()
-                    ->whereIn('id_foto', $fotoYangDihapus->pluck('id_foto')->all())
-                    ->delete();
-            }
-
-            // Simpan foto dokumentasi tambahan (jika ada)
-            if ($request->hasFile('foto')) {
-                $this->simpanFotoLaporan($laporan, Arr::wrap($request->file('foto', [])));
-            }
-        });
-
-        // Hapus berkas fisik foto lama setelah transaksi basis data berhasil
-        foreach ($berkasLamaUntukDihapus as $lokasi) {
-            if ($lokasi) {
-                $jalurBerkas = public_path($lokasi);
-                if (is_file($jalurBerkas)) {
-                    @unlink($jalurBerkas);
-                }
-            }
-        }
-
-        return redirect()
-            ->route('reports.show', $laporan->id_laporan)
-            ->with('success', 'Informasi laporan kerusakan berhasil diperbarui.');
+        return $this->keDetailLaporan($laporan, 'success', 'Informasi laporan kerusakan berhasil diperbarui.');
     }
 
     /**
@@ -366,96 +180,69 @@ class ReportController extends Controller
         $pelapor = Auth::user();
         $data = $request->validated();
 
-        // Deteksi laporan ganda: tolak jika perangkat masih punya laporan aktif
-        if ($this->cariLaporanAktif((int) $data['id_perangkat'])) {
-            return back()
-                ->withInput()
-                ->withErrors([
-                    'id_perangkat' => 'Perangkat ini masih memiliki laporan aktif yang sedang ditangani. Laporan ganda tidak dapat diajukan.',
-                ]);
+        if ($this->queryService->cariLaporanAktif((int) $data['id_perangkat'])) {
+            return $this->kembaliDenganError(
+                'id_perangkat',
+                'Perangkat ini masih memiliki laporan aktif yang sedang ditangani. Laporan ganda tidak dapat diajukan.',
+            );
         }
 
-        $statusAwal = ReportStatus::where('nama_status', 'Menunggu Verifikasi')->firstOrFail();
-        $perangkat = Device::findOrFail($data['id_perangkat']);
+        $daftarFoto = Arr::wrap($request->file('foto', []));
+        $laporan = $this->submissionService->buatLaporan($pelapor, $data, $daftarFoto);
 
-        $laporan = DB::transaction(function () use ($request, $data, $pelapor, $perangkat, $statusAwal) {
-            $laporan = Report::create([
-                'id_pelapor' => $pelapor->id_pengguna,
-                'id_perangkat' => $perangkat->id_perangkat,
-                'id_ruangan' => $perangkat->id_ruangan,
-                'id_status' => $statusAwal->id_status,
-                'id_urgensi' => $data['id_urgensi'],
-                'deskripsi_kerusakan' => $data['deskripsi_kerusakan'],
-                'waktu_laporan' => now(),
-            ]);
+        $redirect = redirect()->route('reports.create');
 
-            // Simpan foto dokumentasi kerusakan (jika ada)
-            if ($request->hasFile('foto')) {
-                $this->simpanFotoLaporan($laporan, Arr::wrap($request->file('foto', [])));
-            }
-
-            return $laporan;
-        });
-
-        return redirect()
-            ->route('reports.create')
-            ->with([
-                'status' => 'Laporan kerusakan berhasil diajukan.',
-                'nomor_laporan' => $laporan->nomor_laporan,
-            ]);
+        return $redirect->with([
+            'status' => 'Laporan kerusakan berhasil diajukan.',
+            'nomor_laporan' => $laporan->nomor_laporan,
+        ]);
     }
 
     /**
-     * Menyimpan berkas foto dokumentasi laporan ke direktori publik dan mencatatnya di basis data.
-     *
-     * @param  array<int, UploadedFile>  $daftarFoto
+     * Memastikan pengguna yang login adalah pelapor pemilik laporan.
      */
-    private function simpanFotoLaporan(Report $laporan, array $daftarFoto): void
+    private function pastikanPemilikLaporan(Report $laporan, string $pesan): void
     {
-        if ($daftarFoto === []) {
-            return;
-        }
-
-        $direktori = public_path('uploads/laporan');
-        if (! is_dir($direktori)) {
-            mkdir($direktori, 0755, true);
-        }
-
-        foreach ($daftarFoto as $foto) {
-            if (! $foto instanceof UploadedFile) {
-                continue;
-            }
-
-            $namaAsli = preg_replace('/[^A-Za-z0-9\.\-_]/', '', $foto->getClientOriginalName());
-            if ($namaAsli === '' || $namaAsli === null) {
-                $namaAsli = 'foto.' . ($foto->guessExtension() ?: 'jpg');
-            }
-
-            $namaBerkas = time() . '_' . $laporan->id_laporan . '_' . Str::random(8) . '_' . $namaAsli;
-
-            $foto->move($direktori, $namaBerkas);
-
-            ReportPhoto::create([
-                'id_laporan' => $laporan->id_laporan,
-                'lokasi_berkas' => 'uploads/laporan/' . $namaBerkas,
-                'waktu_unggah' => now(),
-            ]);
-        }
+        abort_unless((int) $laporan->id_pelapor === (int) Auth::id(), 403, $pesan);
     }
 
     /**
-     * Mencari laporan aktif (belum selesai) pada sebuah perangkat.
+     * Menolak akses pembaruan apabila status laporan bukan lagi Menunggu Verifikasi.
      */
-    private function cariLaporanAktif(int $idPerangkat, ?int $kecualikanIdLaporan = null): ?Report
+    private function tolakJikaTidakDapatDiperbarui(Report $laporan): ?RedirectResponse
     {
-        return Report::with('status')
-            ->where('id_perangkat', $idPerangkat)
-            ->when($kecualikanIdLaporan !== null, function ($query) use ($kecualikanIdLaporan) {
-                $query->where('id_laporan', '!=', $kecualikanIdLaporan);
-            })
-            ->whereHas('status', function ($query) {
-                $query->whereIn('nama_status', Report::STATUS_AKTIF);
-            })
-            ->first();
+        $laporan->loadMissing('status');
+
+        if ($laporan->dapatDiperbarui()) {
+            return null;
+        }
+
+        $status = $laporan->status;
+        $namaStatus = $status?->nama_status ?? 'diproses';
+        $pesan = 'Laporan tidak dapat diperbarui karena statusnya sudah "'
+            . $namaStatus
+            . '". Pembaruan hanya diizinkan saat status masih Menunggu Verifikasi.';
+
+        return $this->keDetailLaporan($laporan, 'error', $pesan);
+    }
+
+    /**
+     * Mengembalikan pengguna ke halaman sebelumnya dengan input lama dan satu pesan galat.
+     */
+    private function kembaliDenganError(string $kolom, string $pesan): RedirectResponse
+    {
+        $redirect = back()->withInput();
+
+        return $redirect->withErrors([$kolom => $pesan]);
+    }
+
+    /**
+     * Mengarahkan pengguna ke halaman detail laporan dengan pesan flash.
+     */
+    private function keDetailLaporan(Report $laporan, string $kunciFlash, string $pesan): RedirectResponse
+    {
+        $redirect = redirect()->route('reports.show', $laporan->id_laporan);
+
+        return $redirect->with($kunciFlash, $pesan);
     }
 }

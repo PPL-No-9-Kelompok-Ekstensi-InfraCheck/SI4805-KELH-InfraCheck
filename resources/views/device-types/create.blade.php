@@ -10,30 +10,7 @@
               class="bg-white rounded-xl shadow-sm border border-slate-200/80 p-6 space-y-5">
             @csrf
 
-            <div>
-                <label for="id_kategori" class="block text-sm font-medium text-slate-700 mb-1">Kategori</label>
-                <select name="id_kategori" id="id_kategori"
-                        class="w-full rounded-lg border-slate-300 text-sm">
-                    <option value="">-- Pilih Kategori --</option>
-                    @foreach ($categories as $c)
-                        <option value="{{ $c->id_kategori }}" @selected(old('id_kategori') == $c->id_kategori)>
-                            {{ $c->nama_kategori }}
-                        </option>
-                    @endforeach
-                </select>
-                @error('id_kategori')
-                    <p class="text-red-600 text-xs mt-1">{{ $message }}</p>
-                @enderror
-            </div>
-
-            <div>
-                <label for="nama_jenis" class="block text-sm font-medium text-slate-700 mb-1">Nama Jenis</label>
-                <input type="text" name="nama_jenis" id="nama_jenis" value="{{ old('nama_jenis') }}"
-                       class="w-full rounded-lg border-slate-300 text-sm" placeholder="mis. Access Point Wi-Fi">
-                @error('nama_jenis')
-                    <p class="text-red-600 text-xs mt-1">{{ $message }}</p>
-                @enderror
-            </div>
+            @include('device-types._form')
 
             <div class="flex items-center gap-3 pt-2">
                 <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg shadow-sm">

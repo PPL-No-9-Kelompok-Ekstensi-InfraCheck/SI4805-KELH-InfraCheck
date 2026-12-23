@@ -11,30 +11,7 @@
             @csrf
             @method('PUT')
 
-            <div>
-                <label for="id_kategori" class="block text-sm font-medium text-slate-700 mb-1">Kategori</label>
-                <select name="id_kategori" id="id_kategori"
-                        class="w-full rounded-lg border-slate-300 text-sm">
-                    <option value="">-- Pilih Kategori --</option>
-                    @foreach ($categories as $c)
-                        <option value="{{ $c->id_kategori }}" @selected(old('id_kategori', $deviceType->id_kategori) == $c->id_kategori)>
-                            {{ $c->nama_kategori }}
-                        </option>
-                    @endforeach
-                </select>
-                @error('id_kategori')
-                    <p class="text-red-600 text-xs mt-1">{{ $message }}</p>
-                @enderror
-            </div>
-
-            <div>
-                <label for="nama_jenis" class="block text-sm font-medium text-slate-700 mb-1">Nama Jenis</label>
-                <input type="text" name="nama_jenis" id="nama_jenis" value="{{ old('nama_jenis', $deviceType->nama_jenis) }}"
-                       class="w-full rounded-lg border-slate-300 text-sm">
-                @error('nama_jenis')
-                    <p class="text-red-600 text-xs mt-1">{{ $message }}</p>
-                @enderror
-            </div>
+            @include('device-types._form')
 
             <div class="flex items-center gap-3 pt-2">
                 <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg shadow-sm">

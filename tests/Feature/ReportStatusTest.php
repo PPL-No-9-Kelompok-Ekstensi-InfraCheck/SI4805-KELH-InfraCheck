@@ -61,6 +61,14 @@ class ReportStatusTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_inactive_admin_cannot_view_monitoring_page(): void
+    {
+        $admin = $this->userByRole('Admin');
+        $admin->update(['akun_aktif' => false]);
+
+        $this->actingAs($admin)->get('/laporan/status')->assertForbidden();
+    }
+
     public function test_guest_is_redirected_to_login(): void
     {
         $this->get('/laporan/status')->assertRedirect('/login');

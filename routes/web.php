@@ -9,6 +9,8 @@ use App\Http\Controllers\BuildingController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeviceController;
 use App\Http\Controllers\DeviceTypeController;
+use App\Http\Controllers\InfrastructureCategoryController;
+use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RepairDocumentController;
 use App\Http\Controllers\RepairProgressController;
 use App\Http\Controllers\RepairScheduleController;
@@ -105,13 +107,21 @@ Route::middleware('auth')->group(function () {
         ->middlewareFor(['edit', 'update'], 'permission:categories.update')
         ->middlewareFor('destroy', 'permission:categories.delete');
 
-    // PBI 7 & 8 - Jenis Perangkat dan Perangkat (Admin)
-    Route::middleware('role:Admin')->group(function () {
-        Route::resource('device-types', DeviceTypeController::class)->except('show');
-        Route::resource('devices', DeviceController::class)
-            ->except(['index', 'show'])
-            ->middleware('permission:devices.view');
-    });
+    // PBI 7 & 8 - Jenis Perangkat dan Perangkat (Admin aktif dan hak akses per aksi)
+    Route::resource('device-types', DeviceTypeController::class)
+        ->except('show')
+        ->middleware('role:Admin')
+        ->middlewareFor('index', 'permission:device-types.view')
+        ->middlewareFor(['create', 'store'], 'permission:device-types.create')
+        ->middlewareFor(['edit', 'update'], 'permission:device-types.update')
+        ->middlewareFor('destroy', 'permission:device-types.delete');
+
+    Route::resource('devices', DeviceController::class)
+        ->except(['index', 'show'])
+        ->middleware('role:Admin')
+        ->middlewareFor(['create', 'store'], 'permission:devices.create')
+        ->middlewareFor(['edit', 'update'], 'permission:devices.update')
+        ->middlewareFor('destroy', 'permission:devices.delete');
 
     // PBI 9 - Akses baca daftar dan detail perangkat
     Route::resource('devices', DeviceController::class)

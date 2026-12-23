@@ -20,7 +20,7 @@
             <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold {{ $device->kondisi?->badgeClass() ?? 'bg-slate-100 text-slate-600' }}">
                 Kondisi: {{ $device->kondisi?->label() ?? '-' }}
             </span>
-            @if (auth()->user()->isAdmin())
+            @if (auth()->user()->hasPermission('devices.update'))
                 <a href="{{ route('devices.edit', $device) }}"
                    class="inline-flex items-center bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg shadow-sm transition-colors">
                     Edit Perangkat

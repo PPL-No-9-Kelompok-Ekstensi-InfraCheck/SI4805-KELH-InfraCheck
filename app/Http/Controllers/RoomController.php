@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\ManagesMasterData;
 use App\Http\Requests\RoomRequest;
 use App\Models\Building;
 use App\Models\Room;
@@ -16,10 +17,97 @@ use Illuminate\View\View;
 
 class RoomController extends Controller
 {
+    use ManagesMasterData;
+
     /**
      * Menampilkan daftar ruangan beserta relasi gedung, jumlah referensi, filter gedung, dan pencarian.
      */
     public function index(Request $request): View
+    {
+        [$search, $selectedBuilding] = $this->extractRoomFilters($request);
+
+        $query = Room::query();
+        $query->with('building');
+        $query->withCount(['devices', 'reports']);
+        $query->forBuilding($selectedBuilding);
+
+        if ($search !== '') {
+            $query->matchingPattern($this->buildLikePattern($search));
+        }
+
+        $rooms = $this->paginateSorted($query, 'kode_ruangan', 'id_ruangan');
+        $buildings = Building::orderedList();
+
+        return view('rooms.index', compact('rooms', 'search', 'buildings', 'selectedBuilding'));
+    }
+
+    /**
+     * Menampilkan formulir tambah ruangan baru.
+     */
+    public function create(): View
+    {
+        $buildings = Building::orderedList();
+
+        return view('rooms.create', compact('buildings'));
+    }
+
+    /**
+     * Menyimpan ruangan baru dengan penguncian gedung untuk mencegah duplikasi dan FK konkurensi.
+     */
+    public function store(RoomRequest $request): RedirectResponse
+    {
+        $this->persistRoom($request->validated());
+
+        return $this->redirectAfterMutation($request, 'rooms', 'rooms.create')
+            ->with('success', 'Ruangan berhasil ditambahkan.');
+    }
+
+    /**
+     * Menampilkan formulir ubah data ruangan.
+     */
+    public function edit(Room $room): View
+    {
+        $buildings = Building::orderedList();
+
+        return view('rooms.edit', compact('room', 'buildings'));
+    }
+
+    /**
+     * Memperbarui data ruangan dengan penguncian gedung untuk mencegah duplikasi dan FK konkurensi.
+     */
+    public function update(RoomRequest $request, Room $room): RedirectResponse
+    {
+        $this->persistRoom($request->validated(), $room);
+
+        return $this->redirectAfterMutation($request, 'rooms', 'rooms.edit', [$room])
+            ->with('success', 'Ruangan berhasil diperbarui.');
+    }
+
+    /**
+     * Menghapus ruangan apabila tidak lagi direferensikan oleh perangkat maupun laporan.
+     */
+    public function destroy(Request $request, Room $room): RedirectResponse
+    {
+        $deleted = $this->deleteUnreferencedRecord(
+            $room,
+            fn (Room $locked): bool => $locked->hasReferences()
+        );
+
+        return $this->respondAfterDestroy(
+            $request,
+            'rooms',
+            $deleted,
+            'Ruangan tidak dapat dihapus karena masih direferensikan perangkat atau laporan.',
+            'Ruangan berhasil dihapus.'
+        );
+    }
+
+    /**
+     * Memvalidasi filter pencarian teks dan gedung pada daftar ruangan.
+     *
+     * @return array{0: string, 1: int|null}
+     */
+    private function extractRoomFilters(Request $request): array
     {
         $validated = $request->validate([
             'q' => ['nullable', 'string', 'max:255'],
@@ -34,154 +122,18 @@ class RoomController extends Controller
         $search = trim($validated['q'] ?? '');
         $selectedBuilding = isset($validated['id_gedung']) ? (int) $validated['id_gedung'] : null;
 
-        $rooms = Room::query()
-            ->with('building')
-            ->withCount(['devices', 'reports'])
-            ->when($selectedBuilding !== null, function ($query) use ($selectedBuilding) {
-                $query->where('id_gedung', $selectedBuilding);
-            })
-            ->when($search !== '', function ($query) use ($search) {
-                $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search).'%';
-
-                $query->where(function ($query) use ($pattern) {
-                    $query->whereRaw("kode_ruangan LIKE ? ESCAPE '!'", [$pattern])
-                        ->orWhereRaw("nama_ruangan LIKE ? ESCAPE '!'", [$pattern])
-                        ->orWhereHas('building', function ($query) use ($pattern) {
-                            $query->whereRaw("kode_gedung LIKE ? ESCAPE '!'", [$pattern])
-                                ->orWhereRaw("nama_gedung LIKE ? ESCAPE '!'", [$pattern]);
-                        });
-                });
-            })
-            ->orderBy('kode_ruangan')
-            ->orderBy('id_ruangan')
-            ->paginate(10)
-            ->withQueryString();
-
-        $buildings = Building::query()->orderBy('kode_gedung')->orderBy('id_gedung')->get();
-
-        return view('rooms.index', compact('rooms', 'search', 'buildings', 'selectedBuilding'));
+        return [$search, $selectedBuilding];
     }
 
     /**
-     * Menampilkan formulir tambah ruangan baru.
-     */
-    public function create(): View
-    {
-        $buildings = Building::query()->orderBy('kode_gedung')->orderBy('id_gedung')->get();
-
-        return view('rooms.create', compact('buildings'));
-    }
-
-    /**
-     * Menyimpan ruangan baru dengan penguncian gedung untuk mencegah duplikasi dan FK konkurensi.
-     */
-    public function store(RoomRequest $request): RedirectResponse
-    {
-        $this->persistRoom($request->validated());
-
-        return $this->redirectAfterMutation($request, 'rooms.create')
-            ->with('success', 'Ruangan berhasil ditambahkan.');
-    }
-
-    /**
-     * Menampilkan formulir ubah data ruangan.
-     */
-    public function edit(Room $room): View
-    {
-        $buildings = Building::query()->orderBy('kode_gedung')->orderBy('id_gedung')->get();
-
-        return view('rooms.edit', compact('room', 'buildings'));
-    }
-
-    /**
-     * Memperbarui data ruangan dengan penguncian gedung untuk mencegah duplikasi dan FK konkurensi.
-     */
-    public function update(RoomRequest $request, Room $room): RedirectResponse
-    {
-        $this->persistRoom($request->validated(), $room);
-
-        return $this->redirectAfterMutation($request, 'rooms.edit', [$room])
-            ->with('success', 'Ruangan berhasil diperbarui.');
-    }
-
-    /**
-     * Menghapus ruangan apabila tidak lagi direferensikan oleh perangkat maupun laporan.
-     */
-    public function destroy(Request $request, Room $room): RedirectResponse
-    {
-        $deleted = DB::transaction(function () use ($room): bool {
-            // Kunci baris induk sebelum memeriksa relasi agar insert FK bersamaan menunggu.
-            $room = Room::query()->lockForUpdate()->findOrFail($room->getKey());
-
-            if ($room->devices()->exists() || $room->reports()->exists()) {
-                return false;
-            }
-
-            return (bool) $room->delete();
-        });
-
-        if (! $deleted) {
-            return $this->redirectAfterMutation($request, 'dashboard')
-                ->with('error', 'Ruangan tidak dapat dihapus karena masih direferensikan perangkat atau laporan.');
-        }
-
-        return $this->redirectAfterMutation($request, 'dashboard')
-            ->with('success', 'Ruangan berhasil dihapus.');
-    }
-
-    /**
-     * Menentukan tujuan redirect yang boleh diakses pengguna setelah operasi mutasi.
-     *
-     * @param  array<int, mixed>  $fallbackParams
-     */
-    private function redirectAfterMutation(Request $request, string $fallbackRoute, array $fallbackParams = []): RedirectResponse
-    {
-        if ($request->user()?->hasPermission('rooms.view')) {
-            return to_route('rooms.index');
-        }
-
-        return to_route($fallbackRoute, $fallbackParams);
-    }
-
-    /**
-     * Menyimpan atau memperbarui ruangan dalam transaksi dengan penguncian gedung induk.
+     * Menyimpan atau memperbarui ruangan serta menerjemahkan pelanggaran integritas database.
      *
      * @param  array<string, mixed>  $validated
      */
     private function persistRoom(array $validated, ?Room $room = null): void
     {
         try {
-            DB::transaction(function () use ($validated, $room): void {
-                // Kunci gedung induk agar penulisan kode ruangan bersamaan pada gedung sama terserialisasi.
-                $buildingExists = Building::query()
-                    ->lockForUpdate()
-                    ->whereKey($validated['id_gedung'])
-                    ->exists();
-
-                if (! $buildingExists) {
-                    throw ValidationException::withMessages([
-                        'id_gedung' => 'Gedung yang dipilih tidak tersedia.',
-                    ]);
-                }
-
-                $duplicateExists = Room::query()
-                    ->where('id_gedung', $validated['id_gedung'])
-                    ->where('kode_ruangan', $validated['kode_ruangan'])
-                    ->when($room !== null, fn ($query) => $query->whereKeyNot($room->getKey()))
-                    ->exists();
-
-                if ($duplicateExists) {
-                    throw ValidationException::withMessages([
-                        'kode_ruangan' => 'Kode ruangan sudah digunakan pada gedung yang dipilih.',
-                    ]);
-                }
-
-                if ($room === null) {
-                    Room::create($validated);
-                } else {
-                    $room->update($validated);
-                }
-            });
+            DB::transaction(fn () => $this->saveLockedRoom($validated, $room));
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages([
                 'kode_ruangan' => 'Kode ruangan sudah digunakan pada gedung yang dipilih.',
@@ -194,6 +146,46 @@ class RoomController extends Controller
             }
 
             throw $exception;
+        }
+    }
+
+    /**
+     * Memvalidasi ulang gedung dan keunikan kode ruangan dalam transaksi terkunci lalu menyimpan data.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function saveLockedRoom(array $validated, ?Room $room): void
+    {
+        $this->ensureBuildingAndCodeValid(
+            (int) $validated['id_gedung'],
+            (string) $validated['kode_ruangan'],
+            $room
+        );
+
+        if ($room === null) {
+            Room::create($validated);
+
+            return;
+        }
+
+        $room->update($validated);
+    }
+
+    /**
+     * Mengunci gedung induk dan memastikan kode ruangan belum digunakan pada gedung tersebut.
+     */
+    private function ensureBuildingAndCodeValid(int $buildingId, string $roomCode, ?Room $room): void
+    {
+        if (! Building::existsLocked($buildingId)) {
+            throw ValidationException::withMessages([
+                'id_gedung' => 'Gedung yang dipilih tidak tersedia.',
+            ]);
+        }
+
+        if (Room::codeExistsInBuilding($buildingId, $roomCode, $room?->getKey())) {
+            throw ValidationException::withMessages([
+                'kode_ruangan' => 'Kode ruangan sudah digunakan pada gedung yang dipilih.',
+            ]);
         }
     }
 

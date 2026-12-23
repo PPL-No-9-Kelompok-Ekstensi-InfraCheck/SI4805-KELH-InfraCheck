@@ -17,6 +17,14 @@ class InfrastructureCategory extends Model
     ];
 
     /**
+     * Menentukan apakah kategori masih digunakan oleh minimal satu jenis perangkat.
+     */
+    public function hasDeviceTypes(): bool
+    {
+        return $this->deviceTypes()->exists();
+    }
+
+    /**
      * Relasi daftar jenis perangkat yang termasuk dalam kategori ini.
      */
     public function deviceTypes(): HasMany

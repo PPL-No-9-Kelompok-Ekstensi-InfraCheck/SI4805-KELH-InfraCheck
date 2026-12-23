@@ -19,22 +19,35 @@ class AppServiceProvider extends ServiceProvider
     }
 
     /**
+     * Daftar gate pengelolaan master data khusus Admin aktif.
+     *
+     * @var list<string>
+     */
+    private const MASTER_DATA_GATES = [
+        'manage-buildings',
+        'manage-rooms',
+        'manage-categories',
+    ];
+
+    /**
      * Bootstrap any application services.
      */
     public function boot(): void
     {
         Gate::policy(RepairDocument::class, RepairDocumentPolicy::class);
 
-        Gate::define('manage-buildings', function (User $user): bool {
-            return $user->akun_aktif && $user->isAdmin();
-        });
+        $this->registerMasterDataGates();
+    }
 
-        Gate::define('manage-rooms', function (User $user): bool {
-            return $user->akun_aktif && $user->isAdmin();
-        });
+    /**
+     * Mendaftarkan gate pengelolaan master data (Gedung, Ruangan, Kategori).
+     */
+    private function registerMasterDataGates(): void
+    {
+        $canManageMasterData = static fn (User $user): bool => $user->akun_aktif && $user->isAdmin();
 
-        Gate::define('manage-categories', function (User $user): bool {
-            return $user->akun_aktif && $user->isAdmin();
-        });
+        foreach (self::MASTER_DATA_GATES as $gate) {
+            Gate::define($gate, $canManageMasterData);
+        }
     }
 }

@@ -2,8 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Building;
-use App\Models\InfrastructureCategory;
+use App\Http\Controllers\Concerns\FiltersReports;
 use App\Models\Priority;
 use App\Models\Report;
 use App\Models\ReportStatus;
@@ -11,11 +10,11 @@ use App\Support\ReportStatusPresenter;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
-use Illuminate\Validation\ValidationException;
 
 class ReportStatusController extends Controller
 {
+    use FiltersReports;
+
     private const PER_PAGE = 7;
 
     /**
@@ -26,11 +25,20 @@ class ReportStatusController extends Controller
     private const HIDDEN_STATUSES = ['Dibatalkan'];
 
     /**
+     * Nama filter yang dipertahankan pada form dan tautan.
+     *
+     * @var list<string>
+     */
+    private const FILTER_KEYS = ['gedung', 'kategori', 'prioritas', 'status', 'periode_mulai', 'periode_selesai', 'cari'];
+
+    /**
      * Menampilkan daftar laporan beserta ringkasan jumlah per status.
      */
     public function index(Request $request): View
     {
-        $this->validateFilters($request);
+        $this->validateReportFilters($request, [
+            'prioritas' => ['nullable', 'integer', 'exists:priorities,id_prioritas'],
+        ]);
 
         $baseQuery = $this->baseQuery($request);
         $countQuery = $this->baseQuery($request, ignoreStatus: true);
@@ -65,10 +73,9 @@ class ReportStatusController extends Controller
             'reports' => $reports,
             'statuses' => $statuses,
             'counts' => $counts,
-            'buildings' => Building::orderBy('nama_gedung')->get(),
-            'categories' => InfrastructureCategory::orderBy('nama_kategori')->get(),
+            ...$this->reportFilterOptions(),
             'priorities' => Priority::orderBy('id_prioritas')->get(),
-            'filters' => $this->filters($request),
+            'filters' => $this->reportFilterValues($request, self::FILTER_KEYS),
         ]);
     }
 
@@ -100,30 +107,15 @@ class ReportStatusController extends Controller
     }
 
     /**
-     * Query dasar laporan yang ditampilkan pada halaman pemantauan.
+     * Query dasar laporan yang ditampilkan pada halaman pemantauan,
+     * sudah difilter sesuai pilihan pengguna.
      */
     private function baseQuery(Request $request, bool $ignoreStatus = false): Builder
     {
         $query = Report::query()
             ->whereHas('status', fn (Builder $statusQuery) => $statusQuery->whereNotIn('nama_status', self::HIDDEN_STATUSES));
 
-        $this->applyFilters($query, $request, $ignoreStatus);
-
-        return $query;
-    }
-
-    /**
-     * Terapkan seluruh filter yang dipilih pengguna.
-     */
-    private function applyFilters(Builder $query, Request $request, bool $ignoreStatus = false): void
-    {
-        if ($request->filled('gedung')) {
-            $query->whereHas('room', fn (Builder $roomQuery) => $roomQuery->where('id_gedung', $request->integer('gedung')));
-        }
-
-        if ($request->filled('kategori')) {
-            $query->whereHas('device.deviceType', fn (Builder $typeQuery) => $typeQuery->where('id_kategori', $request->integer('kategori')));
-        }
+        $this->applyReportFilters($query, $request);
 
         if ($request->filled('prioritas')) {
             $query->where('id_prioritas', $request->integer('prioritas'));
@@ -133,75 +125,6 @@ class ReportStatusController extends Controller
             $query->where('id_status', $request->integer('status'));
         }
 
-        if ($request->filled('periode_mulai')) {
-            $query->where(
-                'waktu_laporan',
-                '>=',
-                Carbon::parse($request->input('periode_mulai'), 'Asia/Jakarta')->startOfDay()->utc()
-            );
-        }
-
-        if ($request->filled('periode_selesai')) {
-            $query->where(
-                'waktu_laporan',
-                '<=',
-                Carbon::parse($request->input('periode_selesai'), 'Asia/Jakarta')->endOfDay()->utc()
-            );
-        }
-
-        $search = trim((string) $request->input('cari'));
-
-        if ($search !== '') {
-            $query->where(function (Builder $searchQuery) use ($search) {
-                $searchQuery->whereHas('device', fn (Builder $deviceQuery) => $deviceQuery->where('nama_perangkat', 'like', '%'.$search.'%'));
-
-                if (preg_match('/^LP-\d{4}-(\d+)$/i', $search, $matches) === 1) {
-                    $searchQuery->orWhere('id_laporan', (int) $matches[1]);
-                } elseif (ctype_digit($search)) {
-                    $searchQuery->orWhere('id_laporan', (int) $search);
-                }
-            });
-        }
-    }
-
-    /**
-     * Validasi nilai filter sebelum query dijalankan.
-     */
-    private function validateFilters(Request $request): void
-    {
-        $request->validate([
-            'gedung' => ['nullable', 'integer', 'exists:buildings,id_gedung'],
-            'kategori' => ['nullable', 'integer', 'exists:infrastructure_categories,id_kategori'],
-            'prioritas' => ['nullable', 'integer', 'exists:priorities,id_prioritas'],
-            'status' => ['nullable', 'integer', 'exists:report_statuses,id_status'],
-            'periode_mulai' => ['nullable', 'date'],
-            'periode_selesai' => ['nullable', 'date'],
-            'cari' => ['nullable', 'string', 'max:100'],
-        ]);
-
-        if ($request->filled('periode_mulai') && $request->filled('periode_selesai')
-            && $request->date('periode_selesai')->lt($request->date('periode_mulai'))) {
-            throw ValidationException::withMessages([
-                'periode_selesai' => 'Tanggal akhir tidak boleh lebih awal dari tanggal mulai.',
-            ]);
-        }
-    }
-
-    /**
-     * Nilai filter yang perlu dipertahankan pada form dan tautan.
-     *
-     * @return array<string, mixed>
-     */
-    private function filters(Request $request): array
-    {
-        return [
-            'gedung' => $request->input('gedung'),
-            'kategori' => $request->input('kategori'),
-            'prioritas' => $request->input('prioritas'),
-            'status' => $request->input('status'),
-            'periode_mulai' => $request->input('periode_mulai'),
-            'periode_selesai' => $request->input('periode_selesai'),
-            'cari' => $request->input('cari'),
-        ];
+        return $query;
     }
 }

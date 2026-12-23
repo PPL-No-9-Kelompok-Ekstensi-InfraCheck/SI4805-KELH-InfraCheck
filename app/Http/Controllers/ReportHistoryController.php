@@ -2,34 +2,47 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Building;
+use App\Http\Controllers\Concerns\FiltersReports;
 use App\Models\Device;
-use App\Models\InfrastructureCategory;
 use App\Models\Report;
 use App\Models\ReportStatus;
+use App\Support\ReportHistorySummary;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Validation\ValidationException;
 
 class ReportHistoryController extends Controller
 {
+    use FiltersReports;
+
     private const PER_PAGE = 10;
+
+    /**
+     * Rentang bulan riwayat kerusakan perangkat yang dihitung.
+     */
+    private const DEVICE_HISTORY_MONTHS = 12;
+
+    /**
+     * Nama filter yang dipertahankan pada form dan tautan.
+     *
+     * @var list<string>
+     */
+    private const FILTER_KEYS = ['gedung', 'kategori', 'status', 'periode_mulai', 'periode_selesai', 'cari'];
 
     /**
      * Halaman daftar riwayat penanganan (tab Per Laporan & Per Perangkat).
      */
     public function index(Request $request): View
     {
-        $this->validateFilters($request);
+        $this->validateReportFilters($request, [
+            'tab' => ['nullable', 'in:laporan,perangkat'],
+        ]);
 
         $user = Auth::user();
-        $tab = $request->input('tab', 'laporan');
 
-        if ($tab === 'perangkat') {
+        if ($request->input('tab', 'laporan') === 'perangkat') {
             return $this->indexPerPerangkat($request, $user);
         }
 
@@ -60,13 +73,11 @@ class ReportHistoryController extends Controller
             'comments' => fn ($query) => $query->with('user')->orderBy('waktu_tanggapan'),
         ]);
 
-        // Ringkasan penanganan
-        $ringkasan = $this->buildRingkasan($report);
-
-        // Riwayat laporan perangkat yang sama (12 bulan terakhir)
-        $riwayatPerangkat = $this->riwayatPerangkat($report, $user);
-
-        return view('histories.show', compact('report', 'ringkasan', 'riwayatPerangkat'));
+        return view('histories.show', [
+            'report' => $report,
+            'ringkasan' => ReportHistorySummary::for($report),
+            'riwayatPerangkat' => $this->riwayatPerangkat($report, $user),
+        ]);
     }
 
     /**
@@ -76,7 +87,11 @@ class ReportHistoryController extends Controller
     {
         $query = $this->baseQuery($user);
 
-        $this->applyFilters($query, $request);
+        $this->applyReportFilters($query, $request);
+
+        if ($request->filled('status')) {
+            $query->where('id_status', $request->integer('status'));
+        }
 
         $reports = $query
             ->with([
@@ -94,13 +109,9 @@ class ReportHistoryController extends Controller
             ->paginate(self::PER_PAGE)
             ->withQueryString();
 
-        return view('histories.index', [
-            'tab' => 'laporan',
+        return $this->indexView($request, 'laporan', [
             'reports' => $reports,
-            'buildings' => Building::orderBy('nama_gedung')->get(),
-            'categories' => InfrastructureCategory::orderBy('nama_kategori')->get(),
             'statuses' => ReportStatus::orderBy('id_status')->get(),
-            'filters' => $this->currentFilters($request),
         ]);
     }
 
@@ -109,51 +120,66 @@ class ReportHistoryController extends Controller
      */
     private function indexPerPerangkat(Request $request, $user): View
     {
-        $deviceQuery = Device::query()
-            ->whereHas('reports', function (Builder $reportQuery) use ($user) {
+        $devices = $this->deviceQuery($request, $user)
+            ->with(['reports' => function ($reportQuery) use ($user) {
                 $this->applyRoleScope($reportQuery, $user);
-            })
-            ->with(['deviceType.category', 'room.building']);
-
-        // Filter berdasarkan kategori
-        if ($request->filled('kategori')) {
-            $deviceQuery->whereHas('deviceType', fn (Builder $q) => $q->where('id_kategori', $request->integer('kategori')));
-        }
-
-        // Filter berdasarkan gedung
-        if ($request->filled('gedung')) {
-            $deviceQuery->whereHas('room', fn (Builder $q) => $q->where('id_gedung', $request->integer('gedung')));
-        }
-
-        // Pencarian
-        $search = trim((string) $request->input('cari'));
-        if ($search !== '') {
-            $deviceQuery->where(function (Builder $q) use ($search) {
-                $q->where('nama_perangkat', 'like', '%' . $search . '%')
-                  ->orWhere('kode_aset', 'like', '%' . $search . '%');
-            });
-        }
-
-        $devices = $deviceQuery
-            ->with(['reports' => function ($q) use ($user) {
-                $this->applyRoleScope($q, $user);
-                $q->orderByDesc('waktu_laporan')->orderByDesc('id_laporan');
+                $reportQuery->orderByDesc('waktu_laporan')->orderByDesc('id_laporan');
             }])
-            ->withCount(['reports' => function (Builder $q) use ($user) {
-                $this->applyRoleScope($q, $user);
-                $q->where('waktu_laporan', '>=', now()->subMonths(12));
+            ->withCount(['reports' => function (Builder $reportQuery) use ($user) {
+                $this->applyRoleScope($reportQuery, $user);
+                $reportQuery->where('waktu_laporan', '>=', now()->subMonths(self::DEVICE_HISTORY_MONTHS));
             }])
             ->orderByDesc('reports_count')
             ->paginate(self::PER_PAGE)
             ->withQueryString();
 
-        return view('histories.index', [
-            'tab' => 'perangkat',
+        return $this->indexView($request, 'perangkat', [
             'devices' => $devices,
-            'buildings' => Building::orderBy('nama_gedung')->get(),
-            'categories' => InfrastructureCategory::orderBy('nama_kategori')->get(),
             'statuses' => collect(),
-            'filters' => $this->currentFilters($request),
+        ]);
+    }
+
+    /**
+     * Query perangkat yang pernah dilaporkan (sesuai hak akses), sudah difilter
+     * berdasarkan kategori, gedung, dan pencarian nama/kode aset.
+     */
+    private function deviceQuery(Request $request, $user): Builder
+    {
+        $query = Device::query()
+            ->whereHas('reports', fn (Builder $reportQuery) => $this->applyRoleScope($reportQuery, $user))
+            ->with(['deviceType.category', 'room.building']);
+
+        if ($request->filled('kategori')) {
+            $query->whereHas('deviceType', fn (Builder $typeQuery) => $typeQuery->where('id_kategori', $request->integer('kategori')));
+        }
+
+        if ($request->filled('gedung')) {
+            $query->whereHas('room', fn (Builder $roomQuery) => $roomQuery->where('id_gedung', $request->integer('gedung')));
+        }
+
+        $search = trim((string) $request->input('cari'));
+        if ($search !== '') {
+            $query->where(function (Builder $searchQuery) use ($search) {
+                $searchQuery->where('nama_perangkat', 'like', '%'.$search.'%')
+                    ->orWhere('kode_aset', 'like', '%'.$search.'%');
+            });
+        }
+
+        return $query;
+    }
+
+    /**
+     * View daftar riwayat beserta data filter yang dipakai kedua tab.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function indexView(Request $request, string $tab, array $data): View
+    {
+        return view('histories.index', [
+            'tab' => $tab,
+            ...$data,
+            ...$this->reportFilterOptions(),
+            'filters' => $this->reportFilterValues($request, self::FILTER_KEYS),
         ]);
     }
 
@@ -178,7 +204,8 @@ class ReportHistoryController extends Controller
         }
 
         if ($user->hasRole('Teknisi')) {
-            $query->whereHas('assignments', fn (Builder $q) => $q->where('id_teknisi', $user->id_pengguna));
+            $query->whereHas('assignments', fn (Builder $assignmentQuery) => $assignmentQuery->where('id_teknisi', $user->id_pengguna));
+
             return;
         }
 
@@ -195,114 +222,11 @@ class ReportHistoryController extends Controller
             return;
         }
 
-        if ($user->hasRole('Teknisi')) {
-            abort_unless(
-                $report->assignments()->where('id_teknisi', $user->id_pengguna)->exists(),
-                403,
-                'Anda tidak berhak melihat riwayat laporan ini.'
-            );
-            return;
-        }
+        $berhak = $user->hasRole('Teknisi')
+            ? $report->assignments()->where('id_teknisi', $user->id_pengguna)->exists()
+            : (int) $report->id_pelapor === (int) $user->id_pengguna; // Pelapor
 
-        // Pelapor
-        abort_unless(
-            (int) $report->id_pelapor === (int) $user->id_pengguna,
-            403,
-            'Anda tidak berhak melihat riwayat laporan ini.'
-        );
-    }
-
-    /**
-     * Menerapkan filter pencarian dan penyaringan.
-     */
-    private function applyFilters(Builder $query, Request $request): void
-    {
-        if ($request->filled('gedung')) {
-            $query->whereHas('room', fn (Builder $q) => $q->where('id_gedung', $request->integer('gedung')));
-        }
-
-        if ($request->filled('kategori')) {
-            $query->whereHas('device.deviceType', fn (Builder $q) => $q->where('id_kategori', $request->integer('kategori')));
-        }
-
-        if ($request->filled('status')) {
-            $query->where('id_status', $request->integer('status'));
-        }
-
-        if ($request->filled('periode_mulai')) {
-            $query->where(
-                'waktu_laporan',
-                '>=',
-                Carbon::parse($request->input('periode_mulai'), 'Asia/Jakarta')->startOfDay()->utc()
-            );
-        }
-
-        if ($request->filled('periode_selesai')) {
-            $query->where(
-                'waktu_laporan',
-                '<=',
-                Carbon::parse($request->input('periode_selesai'), 'Asia/Jakarta')->endOfDay()->utc()
-            );
-        }
-
-        $search = trim((string) $request->input('cari'));
-        if ($search !== '') {
-            $query->where(function (Builder $q) use ($search) {
-                $q->whereHas('device', fn (Builder $dq) => $dq->where('nama_perangkat', 'like', '%' . $search . '%'));
-
-                if (preg_match('/^LP-\d{4}-(\d+)$/i', $search, $matches) === 1) {
-                    $q->orWhere('id_laporan', (int) $matches[1]);
-                } elseif (ctype_digit($search)) {
-                    $q->orWhere('id_laporan', (int) $search);
-                }
-            });
-        }
-    }
-
-    /**
-     * Menyusun data ringkasan penanganan untuk halaman detail.
-     */
-    private function buildRingkasan(Report $report): array
-    {
-        $histories = $report->statusHistories;
-
-        // Lokasi
-        $lokasi = '';
-        if ($report->room) {
-            $lokasi = ($report->room->building?->nama_gedung ?? '') . ', ' . $report->room->nama_ruangan;
-        }
-
-        // Kategori perangkat
-        $kategori = $report->device?->deviceType?->category?->nama_kategori
-            ?? $report->device?->deviceType?->nama_jenis
-            ?? '-';
-
-        // Durasi penanganan (dihitung jika laporan sudah mencapai status akhir)
-        $durasi = null;
-        $statusAkhir = in_array($report->status?->nama_status, ['Selesai', 'Ditolak', 'Dibatalkan'], true);
-        if ($statusAkhir && $histories->count() >= 2) {
-            $awal = $histories->first()?->waktu_perubahan;
-            $akhir = $histories->last()?->waktu_perubahan;
-            if ($awal && $akhir) {
-                $durasi = $awal->diff($akhir);
-            }
-        }
-
-        // Penilaian pelapor (ambil komentar terbaru milik pelapor yang memiliki rating)
-        $penilaian = null;
-        $komenPelapor = $report->comments
-            ->filter(fn ($c) => (int) $c->id_pengguna === (int) $report->id_pelapor && $c->rating !== null)
-            ->last();
-        if ($komenPelapor) {
-            $penilaian = $komenPelapor->rating;
-        }
-
-        return [
-            'lokasi' => $lokasi,
-            'kategori' => $kategori,
-            'durasi' => $durasi,
-            'penilaian' => $penilaian,
-        ];
+        abort_unless($berhak, 403, 'Anda tidak berhak melihat riwayat laporan ini.');
     }
 
     /**
@@ -316,7 +240,7 @@ class ReportHistoryController extends Controller
 
         $query = Report::with('status')
             ->where('id_perangkat', $report->id_perangkat)
-            ->where('waktu_laporan', '>=', now()->subMonths(12));
+            ->where('waktu_laporan', '>=', now()->subMonths(self::DEVICE_HISTORY_MONTHS));
 
         $this->applyRoleScope($query, $user);
 
@@ -327,46 +251,6 @@ class ReportHistoryController extends Controller
         return [
             'laporan' => $laporan,
             'total' => $laporan->count(),
-        ];
-    }
-
-    /**
-     * Validasi parameter filter sebelum query dijalankan.
-     */
-    private function validateFilters(Request $request): void
-    {
-        $request->validate([
-            'tab' => ['nullable', 'in:laporan,perangkat'],
-            'gedung' => ['nullable', 'integer', 'exists:buildings,id_gedung'],
-            'kategori' => ['nullable', 'integer', 'exists:infrastructure_categories,id_kategori'],
-            'status' => ['nullable', 'integer', 'exists:report_statuses,id_status'],
-            'periode_mulai' => ['nullable', 'date'],
-            'periode_selesai' => ['nullable', 'date'],
-            'cari' => ['nullable', 'string', 'max:100'],
-        ]);
-
-        if ($request->filled('periode_mulai') && $request->filled('periode_selesai')
-            && $request->date('periode_selesai')->lt($request->date('periode_mulai'))) {
-            throw ValidationException::withMessages([
-                'periode_selesai' => 'Tanggal akhir tidak boleh lebih awal dari tanggal mulai.',
-            ]);
-        }
-    }
-
-    /**
-     * Nilai filter aktif saat ini.
-     *
-     * @return array<string, mixed>
-     */
-    private function currentFilters(Request $request): array
-    {
-        return [
-            'gedung' => $request->input('gedung'),
-            'kategori' => $request->input('kategori'),
-            'status' => $request->input('status'),
-            'periode_mulai' => $request->input('periode_mulai'),
-            'periode_selesai' => $request->input('periode_selesai'),
-            'cari' => $request->input('cari'),
         ];
     }
 }

@@ -35,6 +35,7 @@ services:
     image: mysql:8.0
     container_name: si4805_mysql
     restart: unless-stopped
+    command: --performance-schema=OFF --innodb-buffer-pool-size=64M --max-connections=50
     environment:
       MYSQL_DATABASE: ${DB_DATABASE:-si4805_kelh}
       MYSQL_USER: ${DOCKER_DB_USER:-si4805_user}
@@ -55,6 +56,7 @@ services:
   phpmyadmin:
     image: phpmyadmin/phpmyadmin:latest
     container_name: si4805_phpmyadmin
+    profiles: ["tools"]
     restart: unless-stopped
     environment:
       PMA_HOST: mysql
@@ -72,8 +74,9 @@ services:
   selenium:
     image: selenium/standalone-chromium:latest
     container_name: si4805_selenium
+    profiles: ["testing"]
     restart: unless-stopped
-    shm_size: 2g
+    shm_size: 512m
     networks:
       - si4805_network
 
